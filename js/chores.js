@@ -195,6 +195,7 @@
       };
       this.isNew = isNew;
       this.armed = false;
+      this.el.innerHTML = ''; // start clean: don't carry over what was typed for another chore
       this.render();
       this.el.classList.remove('hidden');
       if (isNew) setTimeout(() => this.el.querySelector('.ch-e-title').focus(), 50);

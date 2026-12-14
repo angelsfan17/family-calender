@@ -828,6 +828,7 @@
 
   function onMotion() {
     const now = Date.now();
+    if (now < (state.motionQuietUntil || 0)) return; // just sent to wallpaper: give people time to walk away
     if (state.mode === 'wallpaper') {
       state.lastInteraction = now;
       state.preview = null;
@@ -1229,6 +1230,14 @@
     $('#today-btn').onclick = goToday;
     $$('.seg button').forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
     $('#settings-btn').onclick = openSettings;
+    // Go to wallpaper now (or night mode, during night hours) instead of waiting. A tap brings it back.
+    $('#wallpaper-btn').onclick = () => {
+      state.preview = null;
+      state.lastInteraction = 0;
+      state.wakeUntil = 0;
+      state.motionQuietUntil = Date.now() + 20000;
+      evaluateMode();
+    };
 
     $('#legend').onclick = (e) => {
       const act = e.target.closest('[data-action]');

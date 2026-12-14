@@ -459,3 +459,5 @@ body.notes-page .ch-row { font-size: 1.1rem; min-height: 3.4rem; }
 .np-tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .np-tabs::-webkit-scrollbar { display: none; }
 .np-tabs a { white-space: nowrap; padding: 0.55rem 0.75rem; font-size: 0.95rem; }
+
+#wallpaper-btn { font-size: 1.35rem; }

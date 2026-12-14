@@ -90,6 +90,7 @@
         start: '18:00', end: '19:00', who: 'family', repeat: 'none', where: '', createdAt: Date.now()
       };
       this.armed = false;
+      this.el.innerHTML = ''; // start clean: don't carry over what was typed for another event
       this.render();
       this.el.classList.remove('hidden');
       if (this.isNew) setTimeout(() => this.el.querySelector('.ev-e-title').focus(), 50);
