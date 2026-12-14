@@ -34,7 +34,7 @@
       <button id="next" class="icon-btn" aria-label="Next">›</button>
     </div>
     <div class="right-block">
-      <div id="weather-mini" class="weather-mini"></div>
+      <button id="weather-mini" class="weather-mini" aria-label="Forecast"></button>
       <div class="seg" role="tablist">
         <button data-view="day">Day</button>
         <button data-view="week">Week</button>
@@ -43,7 +43,7 @@
       </div>
       <button id="readout-btn" class="icon-btn" aria-label="Read today aloud">🔊</button>
       <button id="wallpaper-btn" class="icon-btn" aria-label="Show wallpaper">🖼️</button>
-      <button id="settings-btn" class="icon-btn" aria-label="Settings">⚙︎</button>
+      <button id="menu-btn" class="icon-btn menu-btn" aria-label="Menu">☰</button>
     </div>
   </header>
   <div class="subbar">
@@ -119,6 +119,8 @@
     <button id="s-save" class="pill-btn primary">Save</button>
   </div>
   <div class="settings-body">
+    <nav id="s-nav" class="s-nav"></nav>
+    <div class="s-main">
 
     <section>
       <h2>Calendars</h2>
@@ -312,8 +314,12 @@
       </div>
       <p id="s-version" class="hint"></p>
     </section>
+    </div>
   </div>
 </div>
+
+<!-- Kitchen timers float here, over the calendar and the wallpaper -->
+<div id="timers" class="timers"></div>
 
 <!-- Hidden camera feed for motion wake (never shown, never recorded) -->
 <video id="cam" playsinline muted autoplay></video>

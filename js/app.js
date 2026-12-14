@@ -279,7 +279,7 @@
     const el = $('#status');
     el.classList.remove('warn');
     if (state.demo) {
-      el.textContent = 'Showing sample events · tap ⚙︎ to connect your calendars';
+      el.textContent = 'Showing sample events · tap ☰ → Settings to connect your calendars';
     } else if (state.syncErrors.length) {
       el.classList.add('warn');
       el.textContent = '⚠︎ ' + state.syncErrors.join(' · ');
@@ -640,6 +640,266 @@
         `animation-delay:-${(i * 5.3) % dur}s;--sway:${(i % 2 ? 1 : -1) * (2 + i % 3)}rem">${s.deco[i % s.deco.length]}</span>`;
     }).join('') : '';
   }
+
+  /* ----- Kitchen timers (kept on this iPad only) ----- */
+
+  const TIMER_KEY = 'wallcal.timers.v1';
+  const Timers = {
+    list: [], audio: null, picker: null, pick: null, lastBeep: 0,
+    load() { try { this.list = JSON.parse(localStorage.getItem(TIMER_KEY) || '[]'); } catch (e) { this.list = []; } this.render(); },
+    save() { localStorage.setItem(TIMER_KEY, JSON.stringify(this.list)); },
+    active() { return this.list.length > 0; },
+    ringing() { return this.list.some(t => t.done); },
+    unlockSound() {
+      try {
+        if (!this.audio) this.audio = new (window.AudioContext || window.webkitAudioContext)();
+        if (this.audio.state === 'suspended') this.audio.resume();
+      } catch (e) { /* no sound available */ }
+    },
+    beep() {
+      const ctx = this.audio;
+      if (!ctx || ctx.state !== 'running') return;
+      const t0 = ctx.currentTime;
+      [0, 0.22, 0.44].forEach((dt, i) => { // three friendly rising notes
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = [880, 1046, 1318][i];
+        g.gain.setValueAtTime(0.0001, t0 + dt);
+        g.gain.exponentialRampToValueAtTime(0.5, t0 + dt + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.2);
+        o.connect(g).connect(ctx.destination);
+        o.start(t0 + dt); o.stop(t0 + dt + 0.22);
+      });
+    },
+    add(label, minutes) {
+      const ms = Math.round(minutes * 60000);
+      this.list.push({ id: newId(), label: label || 'Timer', total: ms, endsAt: Date.now() + ms, done: false });
+      this.save(); this.render();
+    },
+    remove(id) { this.list = this.list.filter(t => t.id !== id); this.save(); this.render(); },
+    plus(id, min) {
+      const t = this.list.find(x => x.id === id);
+      if (!t) return;
+      const base = t.done ? Date.now() : t.endsAt;
+      t.endsAt = base + min * 60000; t.total += min * 60000; t.done = false;
+      this.save(); this.render();
+    },
+    left(t, now = Date.now()) { return Math.max(0, t.endsAt - now); },
+    fmt(ms) {
+      const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+    },
+    tick(now) {
+      if (!this.list.length) return;
+      let finished = false;
+      for (const t of this.list) if (!t.done && t.endsAt <= now.getTime()) { t.done = true; t.doneAt = now.getTime(); finished = t; }
+      if (finished) {
+        this.save();
+        // Wake the screen so everyone sees it.
+        state.lastInteraction = Date.now(); state.preview = null;
+        if (isNightTime()) state.wakeUntil = Date.now() + 5 * 60000;
+        evaluateMode();
+        if (Readout.supported && !Readout.speaking()) {
+          const u = new SpeechSynthesisUtterance(`${forSpeech(finished.label)} timer is done.`);
+          const v = Readout.voice(); if (v) { u.voice = v; u.lang = v.lang; }
+          setTimeout(() => speechSynthesis.speak(u), 1200);
+        }
+      }
+      // Chime every 3 seconds while a timer is done, for up to 3 minutes.
+      const ring = this.list.find(t => t.done && now.getTime() - t.doneAt < 180000);
+      if (ring && now.getTime() - this.lastBeep >= 2900) { this.lastBeep = now.getTime(); this.beep(); }
+      this.render(now);
+    },
+    render(now = new Date()) {
+      const el = $('#timers');
+      if (!el) return;
+      // Only rebuild when timers are added, removed or finish, so a tap is never lost mid-redraw;
+      // otherwise just update the numbers.
+      const sig = this.list.map(t => t.id + (t.done ? '!' : '')).join(',');
+      if (sig === this.sig) {
+        for (const t of this.list) {
+          const row = el.querySelector(`[data-tm="${t.id}"]`);
+          if (!row || t.done) continue;
+          const left = this.left(t, now.getTime());
+          row.style.setProperty('--p', (100 * (1 - left / t.total)).toFixed(1) + '%');
+          row.querySelector('.tm-time').textContent = this.fmt(left);
+        }
+        return;
+      }
+      this.sig = sig;
+      el.innerHTML = this.list.map(t => {
+        const left = this.left(t, now.getTime()), pct = t.done ? 100 : 100 * (1 - left / t.total);
+        return `<div class="tm ${t.done ? 'done' : ''}" data-tm="${t.id}" style="--p:${pct.toFixed(1)}%">
+          <span class="tm-label">${esc(t.label)}</span><span class="tm-time">${t.done ? 'Done!' : this.fmt(left)}</span>
+          ${t.done ? `<button class="tm-btn" data-tm-plus="1">+1 min</button><button class="tm-btn ok" data-tm-stop>OK</button>`
+            : `<button class="tm-btn" data-tm-plus="1">+1</button><button class="tm-btn" data-tm-stop aria-label="Stop timer">✕</button>`}</div>`;
+      }).join('') + (this.list.length ? '<button class="tm-add" data-tm-new aria-label="New timer">＋ ⏲️</button>' : '');
+    },
+    click(e) {
+      const row = e.target.closest('[data-tm]');
+      if (e.target.closest('[data-tm-new]')) { this.openPicker(); return; }
+      if (!row) return;
+      if (e.target.closest('[data-tm-stop]')) this.remove(row.dataset.tm);
+      else if (e.target.closest('[data-tm-plus]')) this.plus(row.dataset.tm, 1);
+    },
+    openPicker() {
+      this.unlockSound();
+      if (!this.picker) {
+        this.picker = document.createElement('div');
+        this.picker.className = 'ch-modal hidden timer-modal';
+        document.body.appendChild(this.picker);
+        this.picker.onclick = (e) => this.pickerClick(e);
+      }
+      this.pick = { label: '', min: 10 };
+      this.picker.innerHTML = '';
+      this.drawPicker();
+      this.picker.classList.remove('hidden');
+    },
+    drawPicker() {
+      const p = this.pick, labels = ['🍝 Pasta', '🔥 Oven', '🥚 Eggs', '🍪 Cookies', '🧺 Laundry', '📚 Homework', '📺 Screen time', '🦷 Brush teeth'];
+      const mins = [1, 3, 5, 10, 15, 20, 25, 30, 45, 60];
+      const typed = this.picker.querySelector('.tm-name');
+      if (typed) p.label = typed.value;
+      this.picker.innerHTML = `<div class="ch-card tm-card">
+        <h2>⏲️ New timer</h2>
+        <input class="ch-input tm-name" type="text" maxlength="30" placeholder="What’s it for? (optional)" value="${esc(p.label)}">
+        <div class="ch-who tm-labels">${labels.map(l => `<button class="ch-chip ${p.label === l ? 'on' : ''}" data-tl="${esc(l)}">${l}</button>`).join('')}</div>
+        <div class="tm-big">${p.min >= 60 ? `${Math.floor(p.min / 60)} hr ${p.min % 60 ? (p.min % 60) + ' min' : ''}` : `${p.min} min`}</div>
+        <div class="tm-adjust"><button class="pill-btn" data-tadd="-5">−5</button><button class="pill-btn" data-tadd="-1">−1</button>
+          <button class="pill-btn" data-tadd="1">+1</button><button class="pill-btn" data-tadd="5">+5</button></div>
+        <div class="tm-presets">${mins.map(m => `<button class="ch-chip ${p.min === m ? 'on' : ''}" data-tmin="${m}">${m < 60 ? m + ' min' : '1 hr'}</button>`).join('')}</div>
+        <div class="ne-actions"><span class="ne-spacer"></span><button class="pill-btn" data-tp="cancel">Cancel</button>
+          <button class="pill-btn primary" data-tp="start">Start</button></div></div>`;
+    },
+    pickerClick(e) {
+      const p = this.pick, q = (s) => e.target.closest(s);
+      if (e.target === this.picker || q('[data-tp="cancel"]')) { this.picker.classList.add('hidden'); return; }
+      if (q('[data-tl]')) { this.picker.querySelector('.tm-name').value = q('[data-tl]').dataset.tl; this.drawPicker(); return; }
+      if (q('[data-tmin]')) { p.min = Number(q('[data-tmin]').dataset.tmin); this.drawPicker(); return; }
+      if (q('[data-tadd]')) { p.min = Math.max(1, Math.min(600, p.min + Number(q('[data-tadd]').dataset.tadd))); this.drawPicker(); return; }
+      if (q('[data-tp="start"]')) {
+        const label = this.picker.querySelector('.tm-name').value.trim() || `${p.min} min timer`;
+        this.add(label, p.min);
+        this.picker.classList.add('hidden');
+      }
+    }
+  };
+
+  /* ----- The ☰ Menu: every feature in one place ----- */
+
+  const Menu = {
+    el: null,
+    open() {
+      if (!this.el) {
+        this.el = document.createElement('div');
+        this.el.className = 'ch-modal menu-modal hidden';
+        document.body.appendChild(this.el);
+        this.el.onclick = (e) => this.click(e);
+      }
+      this.render();
+      this.el.classList.remove('hidden');
+    },
+    close() { this.el.classList.add('hidden'); },
+    render() {
+      const todayKey = ymdLocal(new Date()), meal = Food.mealFor(todayKey);
+      const choresLeft = Chores.today().filter(c => !c.done).length, groceries = Food.todo().length;
+      const bdays = upcomingBirthdays(), cds = upcomingCountdowns(), timers = Timers.list.length;
+      const w = state.weather;
+      const tile = (act, icon, name, sub = '') => `<button class="mn-tile" data-m="${act}"><span class="mn-icon">${icon}</span>
+        <span class="mn-name">${name}</span>${sub ? `<span class="mn-sub">${esc(sub)}</span>` : ''}</button>`;
+      const group = (title, tiles) => `<div class="mn-group"><div class="mn-gt">${title}</div><div class="mn-grid">${tiles.join('')}</div></div>`;
+      this.el.innerHTML = `<div class="ch-card mn-card">
+        <div class="mn-head"><h2>Menu</h2><button class="icon-btn" data-m="close" aria-label="Close">✕</button></div>
+        <div class="mn-body">
+        ${group('Add', [
+          tile('add-event', '📅', 'Event'), tile('add-note', '📝', 'Sticky note'), tile('add-dinner', '🍽️', 'Tonight’s dinner', meal || ''),
+          tile('add-grocery', '🛒', 'Grocery item'), tile('timer', '⏲️', 'Timer', timers ? `${timers} running` : ''), tile('add-countdown', '💍', 'Countdown')])}
+        ${group('Look at', [
+          tile('view-day', '☀️', 'Today'), tile('view-week', '🗓️', 'Week'), tile('view-month', '📆', 'Month'), tile('view-list', '📋', '2-week list'),
+          tile('forecast', w ? weatherInfo(w.code, w.isDay).icon : '🌤️', 'Forecast', w ? `${w.temp}° now` : '')])}
+        ${group('Family', [
+          tile('chores', '✅', 'Chores', choresLeft ? `${choresLeft} left today` : ''), tile('groceries', '🛒', 'Grocery list', groceries ? `${groceries} items` : ''),
+          tile('dinners', '🍽️', 'Dinners this week'), tile('birthdays', '🎂', 'Birthdays', bdays.length ? `${bdays.length} coming up` : ''),
+          tile('countdowns', '🎉', 'Countdowns', cds.length ? `${cds[0].days} days to go` : ''), tile('readout', '🔊', 'Read today aloud')])}
+        ${group('Photos, screens & settings', [
+          tile('photos', '📸', 'All photos', `${Photos.list().length} from phones`), tile('wallpaper', '🖼️', 'Wallpaper'),
+          tile('night', '🌙', 'Night screen'), tile('phones', '📱', 'Phone pages'),
+          tile('settings', '⚙︎', 'Settings'), tile('help', '❓', 'How to use')])}
+        </div></div>`;
+    },
+    click(e) {
+      if (e.target === this.el) { this.close(); return; }
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      const act = b.dataset.m;
+      this.close();
+      const now = new Date(), todayKey = ymdLocal(now);
+      const view = (v) => { state.view = v; if (v === 'day' || v === 'list') state.anchor = startOfDay(now); render(); };
+      const showPanel = (tab) => { if (!settings.choresPanel) { settings.choresPanel = true; saveSettings(); } state.panelTab = tab; renderChores(); };
+      switch (act) {
+        case 'add-event': Events.Editor.open(null, { date: ymdLocal(defaultEventDate()) }); break;
+        case 'add-note': $('[data-action="add-note"]').click(); break;
+        case 'add-dinner': Food.MealEditor.open(todayKey); break;
+        case 'add-grocery': showPanel('groceries'); setTimeout(() => { const i = $('#panel-groceries .gr-input'); if (i) i.focus(); }, 50); break;
+        case 'timer': Timers.openPicker(); break;
+        case 'add-countdown': case 'countdowns': openSettings('countdowns'); break;
+        case 'view-day': view('day'); break;
+        case 'view-week': view('week'); break;
+        case 'view-month': view('month'); break;
+        case 'view-list': view('list'); break;
+        case 'forecast': openForecast(); break;
+        case 'wallpaper': $('#wallpaper-btn').click(); break;
+        case 'night': state.preview = 'night'; evaluateMode(); break;
+        case 'chores': showPanel('chores'); break;
+        case 'groceries': showPanel('groceries'); break;
+        case 'dinners': this.dinners(); break;
+        case 'birthdays': this.birthdays(); break;
+        case 'readout': Readout.start(); break;
+        case 'photos': Gallery.open(); break;
+        case 'phones': this.phones(); break;
+        case 'settings': openSettings(); break;
+        case 'help': this.help(); break;
+      }
+    },
+    dinners() {
+      $('#modal-body').innerHTML = '<h3>🍽️ Dinners this week</h3><div id="mn-meals" class="np-meals"></div>';
+      const draw = () => Food.renderWeekMeals($('#mn-meals'));
+      draw();
+      $('#mn-meals').onclick = (e) => { const r = e.target.closest('[data-meal]'); if (r) { closeModal(); Food.MealEditor.open(r.dataset.meal); } };
+      $('#modal').classList.remove('hidden');
+    },
+    birthdays() {
+      if (upcomingBirthdays().length) { openBirthdays(); return; }
+      $('#modal-body').innerHTML = `<h3>🎂 Birthdays</h3><p>No birthdays or anniversaries in the next ${settings.birthdayDays || 7} days.</p>
+        <p class="hint">Add one with ＋ Event, choose <b>Every year</b>, and put “birthday” in the name.</p>`;
+      $('#modal').classList.remove('hidden');
+    },
+    phones() {
+      const base = location.href.replace(/[#?].*$/, '').replace(/index\.html$/, '').replace(/\/?$/, '/');
+      const pages = [['📝', 'Notes', 'notes.html'], ['✅', 'Chores', 'chores.html'], ['📸', 'Photos', 'photos.html'], ['📅', 'Events', 'events.html'], ['🛒', 'Food', 'food.html']];
+      $('#modal-body').innerHTML = `<h3>📱 Phone pages</h3>
+        <p>Open one of these on your phone, then tap <b>Share → Add to Home Screen</b> to keep it handy. Each page has tabs to reach the others.</p>
+        <div class="mn-phones">${pages.map(([i, n, f]) => `<div><span>${i} ${n}</span><code>${esc(base + f)}</code></div>`).join('')}</div>
+        <p class="hint">The first time, a phone page asks for the same proxy address and access key you used on this iPad.</p>`;
+      $('#modal').classList.remove('hidden');
+    },
+    help() {
+      const tips = [
+        ['📅', 'Tap an event for details. Swipe left or right to change the week.'],
+        ['☀️', 'In the Day view, tap an empty hour to add an event at that time.'],
+        ['📝', 'Sticky notes: draw with your finger or Apple Pencil, drag to move, tap to edit.'],
+        ['✅', 'Chores: tap a chore to give a star. ✏️ in the panel edits chores and people.'],
+        ['🛒', 'Groceries: add several at once with commas: “milk, eggs, bread”.'],
+        ['🍽️', 'Tap ＋ Dinner at the bottom of a day to plan a meal.'],
+        ['⏲️', 'Timers float at the bottom. Tap +1 to add a minute, ✕ to stop.'],
+        ['🌤️', 'Tap the weather in the top bar for the hourly and 5-day forecast.'],
+        ['🎂', 'Put “birthday” in an event’s name to get a reminder a week ahead.'],
+        ['🔊', '🔊 reads today aloud. Set an automatic morning read-out in Settings.'],
+        ['🖼️', '🖼️ shows the photo wallpaper now. A tap brings the calendar back.']
+      ];
+      $('#modal-body').innerHTML = `<h3>❓ How to use</h3><div class="mn-help">${tips.map(([i, t]) => `<div><span>${i}</span><p>${esc(t)}</p></div>`).join('')}</div>`;
+      $('#modal').classList.remove('hidden');
+    }
+  };
 
   /* ----- Countdowns ----- */
 
@@ -1020,8 +1280,8 @@
     if (settings.weatherLat == null) { state.weather = null; renderWeather(); return; }
     try {
       const u = `https://api.open-meteo.com/v1/forecast?latitude=${settings.weatherLat}&longitude=${settings.weatherLon}` +
-        `&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
-        `&temperature_unit=${settings.units}&timezone=auto&forecast_days=1`;
+        `&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset` +
+        `&hourly=temperature_2m,weather_code,precipitation_probability,is_day&temperature_unit=${settings.units}&timezone=auto&forecast_days=6`;
       const d = await (await fetch(u)).json();
       state.weather = {
         temp: Math.round(d.current.temperature_2m),
@@ -1030,6 +1290,20 @@
         hi: Math.round(d.daily.temperature_2m_max[0]),
         lo: Math.round(d.daily.temperature_2m_min[0]),
         rain: d.daily.precipitation_probability_max ? d.daily.precipitation_probability_max[0] : null
+      };
+      // Times come back as local "2026-12-14T07:00" text: read them as local times.
+      const local = (s) => { const [dt, tm] = s.split('T'), [y, m, dd] = dt.split('-').map(Number), [h, mi] = (tm || '0:0').split(':').map(Number); return new Date(y, m - 1, dd, h, mi); };
+      state.forecast = {
+        days: d.daily.time.map((t, i) => ({
+          date: local(t), code: d.daily.weather_code[i], hi: Math.round(d.daily.temperature_2m_max[i]), lo: Math.round(d.daily.temperature_2m_min[i]),
+          rain: d.daily.precipitation_probability_max ? d.daily.precipitation_probability_max[i] : null,
+          sunrise: d.daily.sunrise ? local(d.daily.sunrise[i]) : null, sunset: d.daily.sunset ? local(d.daily.sunset[i]) : null
+        })),
+        hours: d.hourly.time.map((t, i) => ({
+          at: local(t), temp: Math.round(d.hourly.temperature_2m[i]), code: d.hourly.weather_code[i],
+          rain: d.hourly.precipitation_probability ? d.hourly.precipitation_probability[i] : null, isDay: d.hourly.is_day ? d.hourly.is_day[i] : 1
+        })),
+        at: new Date()
       };
     } catch (e) {
       console.warn('Weather failed', e);
@@ -1045,6 +1319,35 @@
     const rain = w.rain != null && w.rain >= 20 ? ` · ${w.rain}% chance of rain` : '';
     return `${icon} ${w.temp}° ${label} · H ${w.hi}° L ${w.lo}°${rain}`;
   }
+  function openForecast() {
+    const f = state.forecast;
+    if (!f) {
+      $('#modal-body').innerHTML = `<h3>🌤️ Forecast</h3><p>${settings.weatherLat == null ? 'Set your city in ⚙︎ → Weather first.' : 'The forecast hasn’t loaded yet. Try again in a minute.'}</p>`;
+      $('#modal').classList.remove('hidden');
+      return;
+    }
+    const now = new Date();
+    const hours = f.hours.filter(h => h.at.getTime() > now.getTime() - 3600000).slice(0, 12);
+    const hourLabel = (d, i) => i === 0 ? 'Now' : settings.use24h ? `${pad(d.getHours())}:00` : `${d.getHours() % 12 || 12}${d.getHours() < 12 ? 'am' : 'pm'}`;
+    const dayName = (d, i) => i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'long' });
+    const allLo = Math.min(...f.days.map(d => d.lo)), allHi = Math.max(...f.days.map(d => d.hi)), span = Math.max(1, allHi - allLo);
+    const today = f.days[0];
+    $('#modal-body').innerHTML = `<div class="fc">
+      <h3>${weatherText(false).replace(/<small>.*<\/small>/, '')} <span class="fc-place">${esc(settings.weatherPlace || '')}</span></h3>
+      <div class="fc-sun">${today.sunrise ? `🌅 Sunrise ${fmtTime(today.sunrise)}` : ''}${today.sunset ? ` · 🌇 Sunset ${fmtTime(today.sunset)}` : ''}</div>
+      <div class="fc-hours">${hours.map((h, i) => `<div class="fc-h"><div class="fc-ht">${hourLabel(h.at, i)}</div>
+        <div class="fc-hi">${weatherInfo(h.code, h.isDay).icon}</div><div class="fc-htemp">${h.temp}°</div>
+        <div class="fc-hr">${h.rain != null && h.rain >= 20 ? `💧${h.rain}%` : ''}</div></div>`).join('')}</div>
+      <div class="fc-days">${f.days.slice(0, 5).map((d, i) => `<div class="fc-d">
+        <div class="fc-dn">${dayName(d.date, i)}</div><div class="fc-di">${weatherInfo(d.code).icon}</div>
+        <div class="fc-dl">${weatherInfo(d.code).label}${d.rain != null && d.rain >= 20 ? ` · 💧${d.rain}%` : ''}</div>
+        <div class="fc-lo">${d.lo}°</div>
+        <div class="fc-bar"><span style="left:${(100 * (d.lo - allLo) / span).toFixed(1)}%;right:${(100 * (allHi - d.hi) / span).toFixed(1)}%"></span></div>
+        <div class="fc-hi2">${d.hi}°</div></div>`).join('')}</div>
+      <div class="fc-note">Updated ${fmtTime(f.at)} · from Open-Meteo</div></div>`;
+    $('#modal').classList.remove('hidden');
+  }
+
   function renderWeather() {
     $('#weather-mini').innerHTML = weatherText(false);
     if (state.mode === 'wallpaper') $('#wp-weather').innerHTML = weatherText(true);
@@ -1239,7 +1542,7 @@
   let draft = null; // edited copy of settings while the screen is open
   const settingsForMeter = () => draft || settings;
 
-  function openSettings() {
+  function openSettings(section) {
     draft = JSON.parse(JSON.stringify(settings));
     fillSettingsForm();
     $('#settings').classList.remove('hidden');
@@ -1250,6 +1553,47 @@
     $('#s-ac-result').textContent = '';
     $('#s-city-result').textContent = settings.weatherPlace ? `Using: ${settings.weatherPlace}` : 'No city set yet.';
     updateMotionForMode();
+    const body = $('.settings-body'), target = section && $('#sec-' + section);
+    body.scrollTop = target ? secTop(target) : 0;
+    markSettingsNav();
+  }
+
+  /* ----- Settings: a side list of sections ----- */
+
+  const SECTION_ICONS = {
+    calendars: '📅', display: '🎨', countdowns: '💍', chores: '✅', 'morning-read-out': '🔊', 'sticky-notes': '📝',
+    'wallpaper-mode': '🖼️', 'night-mode': '🌙', 'motion-wake-camera': '📷', weather: '🌤️', app: '⚙︎'
+  };
+  function buildSettingsNav() {
+    const secs = [...document.querySelectorAll('.s-main > section')];
+    $('#s-nav').innerHTML = secs.map(sec => {
+      const name = sec.querySelector('h2').textContent.trim();
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      sec.id = 'sec-' + id;
+      return `<button data-sec="${id}"><span>${SECTION_ICONS[id] || '•'}</span>${esc(name.replace(/ \(camera\)$/, ''))}</button>`;
+    }).join('');
+    $('#s-nav').onclick = (e) => {
+      const b = e.target.closest('[data-sec]');
+      if (!b) return;
+      $('.settings-body').scrollTo({ top: secTop($('#sec-' + b.dataset.sec)), behavior: 'smooth' });
+      // Keep the tapped section lit while the page glides there.
+      state.navLockUntil = Date.now() + 1500;
+      $$('#s-nav [data-sec]').forEach(x => x.classList.toggle('on', x === b));
+    };
+    $('.settings-body').addEventListener('scroll', markSettingsNav, { passive: true });
+  }
+  // Where a section starts inside the scrolling settings page.
+  function secTop(sec) {
+    const body = $('.settings-body');
+    return Math.max(0, sec.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 12);
+  }
+  function markSettingsNav() {
+    if (Date.now() < (state.navLockUntil || 0)) return;
+    const body = $('.settings-body'), y = body.scrollTop + 60;
+    const secs = [...document.querySelectorAll('.s-main > section')];
+    let cur = secs[0];
+    for (const s of secs) if (secTop(s) <= y) cur = s;
+    $$('#s-nav [data-sec]').forEach(b => b.classList.toggle('on', cur && 'sec-' + b.dataset.sec === cur.id));
   }
 
   function closeSettings() {
@@ -1630,7 +1974,7 @@
         if (!settings.autoUpdate) return;
         const settingsOpen = !$('#settings').classList.contains('hidden');
         const quiet = state.mode !== 'active' || Date.now() - state.lastInteraction > 60000;
-        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen() || Chores.isModalOpen() || Readout.speaking()) return;
+        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen() || Chores.isModalOpen() || Readout.speaking() || Timers.active()) return;
         const last = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
         if (Date.now() - last < 10 * 60000) return;
       }
@@ -1662,6 +2006,7 @@
     $('#today-label').textContent = fmtLongDate(now);
     if (now.getHours() === 0 && now.getMinutes() === 0 && now.getSeconds() === 0) applySeason();
     if (state.mode === 'wallpaper') { $('#wp-clock').innerHTML = clockHTML(now); }
+    Timers.tick(now);
     if (state.mode === 'night' && now.getSeconds() === 0) updateNightClock();
     if (state.mode === 'night') $('#night-clock').innerHTML = clockHTML(now);
     // Morning read-out at the chosen time.
@@ -1697,7 +2042,10 @@
     $('#next').onclick = () => navigate(1);
     $('#today-btn').onclick = goToday;
     $$('.seg button').forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
-    $('#settings-btn').onclick = openSettings;
+    $('#menu-btn').onclick = () => Menu.open();
+    $('#weather-mini').onclick = () => openForecast();
+    $('#timers').onclick = (e) => Timers.click(e);
+    buildSettingsNav();
     $('#bday-chip').onclick = openBirthdays;
     $('#chores-panel .panel-tabs').onclick = (e) => {
       const b = e.target.closest('[data-tab]');
@@ -1706,7 +2054,8 @@
     $('#readout-btn').onclick = () => Readout.toggle();
     $('#readout').onclick = () => Readout.stop();
     $('#s-readout-test').onclick = () => { readSettingsForm(); const saved = settings; settings = draft; Readout.start(); settings = saved; };
-    document.addEventListener('pointerdown', () => Readout.unlock(), true);
+    document.addEventListener('pointerdown', () => { Readout.unlock(); Timers.unlockSound(); }, true);
+    Timers.load();
     // Go to wallpaper now (or night mode, during night hours) instead of waiting. A tap brings it back.
     $('#wallpaper-btn').onclick = () => {
       state.preview = null;

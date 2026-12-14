@@ -114,7 +114,7 @@ Keep both links handy (a note on your computer is fine for now). You'll paste th
 3. Open it from the new **Calendar** icon (not from Safari). It runs full screen this way.
 
 **Connect your calendars (in the app)**
-1. Tap **⚙︎** (top right).
+1. Tap **☰** (top right), then **⚙︎ Settings**.
 2. **Proxy address**: your Worker address from Step 2.
 3. **Access key**: the same `ACCESS_KEY` you made up.
 4. Set the names and colors for calendar 1 and 2.
@@ -134,10 +134,12 @@ Keep both links handy (a note on your computer is fine for now). You'll paste th
 
 ## Using it
 
+**The ☰ Menu (top right) has everything in one place:** add an event, note, dinner, grocery item, timer or countdown; switch views; see the forecast, chores, groceries, dinners, birthdays and photos; show the wallpaper or night screen; find the phone page addresses; open Settings; and read a short **How to use**. Settings now live in the menu too, so wherever this guide says **⚙︎**, tap **☰ → ⚙︎ Settings**. Settings has a list of sections on the left: tap one to jump straight to it.
+
 - **Tap an event** to see details (time, place, notes).
-- **Swipe left/right** or use **‹ ›** to change weeks or months. **Today** jumps back.
+- **Swipe left/right** or use **‹ ›** to move back and forward. **↩ Today** jumps back.
 - **Tap a name** under the clock to hide or show that person's events.
-- **Month view**: tap a day to jump to that week.
+- **Month view**: tap a day to open it in the Day view.
 - After a few minutes without a touch, it fades to the **photo wallpaper**. **Tap** anywhere to come back. It returns to this week automatically.
 - Between **10pm and 6am** it switches to a **near-black night clock**. A tap wakes it for a minute.
 - Calendars refresh every 10 minutes. The line under the clock shows the last update or any problem.
@@ -211,6 +213,14 @@ Tap **🔊** in the top bar and the iPad reads today aloud: weather, what's left
 To have it read out automatically (for example at 7:00 on weekdays), turn it on in **⚙︎ → Morning read-out**. You can pick a voice there too, and **Read it now** plays a test. Make sure the iPad's volume is up and the side switch or Control Center isn't muting it.
 
 One iPad rule to know: a web app may only speak after someone has touched the screen at least once since it opened. Normally that's fine, because the app stays open for days. If the iPad restarted or the app reloaded overnight and nobody has touched it since, the automatic read-out waits until someone taps the screen. The 🔊 button always works.
+
+### Kitchen timers ⏲️
+Tap **☰ → Timer**. Pick a label (Pasta, Oven, Laundry…) or type your own, choose the time, and tap **Start**. Timers float at the bottom left, over the calendar and the wallpaper, and several can run at once. Tap **+1** to add a minute or **✕** to stop one, and tap **＋ ⏲️** for another. When a timer finishes, the screen wakes up, the timer turns red, a chime plays every few seconds and the iPad says "Pasta timer is done". Tap **OK** to stop it, or **+1 min** for more time. Timers live on the iPad only, and they keep going if the app reloads.
+
+The chime needs the iPad's volume up and the side switch or Control Center not on mute. Like the read-out, sound only works after someone has touched the screen since the app opened. If you start a timer by tapping, that's already done.
+
+### Forecast 🌤️
+Tap the weather in the top bar (or **☰ → Forecast**) to see the next 12 hours, the 5-day forecast with highs, lows and chance of rain, and today's sunrise and sunset.
 
 ### Four ways to see the calendar
 The buttons at the top switch views. **‹ ›** move back and forward, and **↩ Today** brings you back.
