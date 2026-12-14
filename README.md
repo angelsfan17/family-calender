@@ -179,7 +179,7 @@ Tap **＋ Event** (in the row under the clock) to put something on the wall that
 Add photos to the wallpaper slideshow straight from your phones.
 - **On a phone:** open your site address with `photos.html` on the end (or tap **📸 Photos** at the top of the notes or chores page), tap **＋** and pick photos. They show up on the wall within about a minute, and a new photo is shown next.
 - **On the iPad:** **⚙︎ → Wallpaper mode → ＋ Add photos from this iPad**.
-- **To delete one:** on a phone, tap the photo, then **Delete** twice.
+- **To delete one:** on a phone, tap the photo, then **Delete** twice. Or, on the iPad, go to **⚙︎ → Wallpaper → 🖼️ See all photos**, tap 🗑️ on a photo, then tap **Delete?** to confirm. Photos in the GitHub `photos` folder show there too, but you delete those on GitHub.
 - **Which photos the slideshow uses:** **⚙︎ → Wallpaper mode → Photos to show**: both the `photos` folder and your phones, only phones, or only the folder. Pick **Only photos from phones** to hide the sample pictures.
 - **They're private.** Unlike pictures in the GitHub `photos` folder, which anyone can see, these are stored in your Cloudflare database and can only be loaded with your access key.
 - **They're shrunk before uploading** (to about 300 KB each), so the free database holds thousands. The iPad keeps its own copy of each photo, so the slideshow keeps working if the internet drops.
@@ -211,6 +211,21 @@ Tap **🔊** in the top bar and the iPad reads today aloud: weather, what's left
 To have it read out automatically (for example at 7:00 on weekdays), turn it on in **⚙︎ → Morning read-out**. You can pick a voice there too, and **Read it now** plays a test. Make sure the iPad's volume is up and the side switch or Control Center isn't muting it.
 
 One iPad rule to know: a web app may only speak after someone has touched the screen at least once since it opened. Normally that's fine, because the app stays open for days. If the iPad restarted or the app reloaded overnight and nobody has touched it since, the automatic read-out waits until someone taps the screen. The 🔊 button always works.
+
+### Four ways to see the calendar
+The buttons at the top switch views. **‹ ›** move back and forward, and **↩ Today** brings you back.
+- **Day:** one day, hour by hour, with a line at the current time. Events at the same time sit side by side. On the right you'll see the weather, all-day events, dinner and a peek at tomorrow. Tap an empty hour to add an event at that time.
+- **Week:** the usual 7 days. Tap a day's name to open it in the Day view.
+- **Month:** tap any day to open it in the Day view.
+- **List:** the next 2 weeks as an easy-to-read list, including dinners.
+
+Pick the view the calendar starts in under **⚙︎ → Display → Start in**.
+
+### Birthday reminders 🎂
+Any event with "birthday", "bday" or "anniversary" in its name gets a reminder up to a week ahead. That works for events in your Google calendars and ones added in the app (choose **Every year** for those). The reminder shows as a pink chip under the top bar, on the wallpaper and in the morning read-out. Tap the chip to add "Birthday card for Mom" to the grocery list in one tap. You can change how far ahead it reminds you, or turn it off, in **⚙︎ → Display**.
+
+### Seasonal look 🎄
+The colors and little decorations change through the year on their own. You'll see snowflakes and trees for Christmas, confetti for New Year, hearts for Valentine's, shamrocks, Easter chicks, spring flowers, summer suns, fireworks for the Fourth of July, fall leaves, Halloween pumpkins and Thanksgiving turkeys. The wallpaper gets slowly falling decorations. In **⚙︎ → Display → Seasonal look** you can turn it off, or pick one to try out (set it back to **Automatic** afterwards).
 
 ### Countdowns 💍
 In **⚙︎ → Countdowns**, give each one a name (emoji welcome) and a date. "Our wedding 💍" is already there, waiting for a date. The nearest countdown shows under the clock ("**142** days until Our wedding 💍"), and the next two show on the wallpaper. On the day it says "🎉 … is today!". Past dates disappear by themselves.

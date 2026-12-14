@@ -87,7 +87,7 @@
       this.isNew = !ev;
       this.draft = ev ? JSON.parse(JSON.stringify(ev)) : {
         id: root.newId(), type: 'event', title: '', date: opts.date || ymd(new Date()), allDay: false,
-        start: '18:00', end: '19:00', who: 'family', repeat: 'none', where: '', createdAt: Date.now()
+        start: opts.start || '18:00', end: opts.start ? `${pad((Number(opts.start.slice(0, 2)) + 1) % 24)}${opts.start.slice(2)}` : '19:00', who: 'family', repeat: 'none', where: '', createdAt: Date.now()
       };
       this.armed = false;
       this.el.innerHTML = ''; // start clean: don't carry over what was typed for another event

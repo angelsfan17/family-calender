@@ -20,21 +20,26 @@
 <!-- ===== Main calendar screen ===== -->
 <div id="app">
   <header class="topbar">
+    <div id="season-deco" class="season-deco" aria-hidden="true"></div>
     <div class="clock-block">
       <div id="clock" class="clock"></div>
       <div id="today-label" class="today-label"></div>
     </div>
     <div class="nav-block">
       <button id="prev" class="icon-btn" aria-label="Previous">‹</button>
-      <div id="range-label" class="range-label"></div>
+      <div class="nav-mid">
+        <div id="range-label" class="range-label"></div>
+        <button id="today-btn" class="pill-btn">↩ Today</button>
+      </div>
       <button id="next" class="icon-btn" aria-label="Next">›</button>
-      <button id="today-btn" class="pill-btn">Today</button>
     </div>
     <div class="right-block">
       <div id="weather-mini" class="weather-mini"></div>
       <div class="seg" role="tablist">
+        <button data-view="day">Day</button>
         <button data-view="week">Week</button>
         <button data-view="month">Month</button>
+        <button data-view="list">List</button>
       </div>
       <button id="readout-btn" class="icon-btn" aria-label="Read today aloud">🔊</button>
       <button id="wallpaper-btn" class="icon-btn" aria-label="Show wallpaper">🖼️</button>
@@ -44,6 +49,7 @@
   <div class="subbar">
     <div id="legend" class="legend"></div>
     <div id="countdown-chip" class="countdown-chip"></div>
+    <button id="bday-chip" class="countdown-chip bday-chip"></button>
     <div id="status" class="status"></div>
   </div>
   <div class="main-row">
@@ -67,6 +73,7 @@
   <div class="wp-img" id="wp-a"></div>
   <div class="wp-img" id="wp-b"></div>
   <div class="wp-scrim"></div>
+  <div id="wp-season" class="wp-season" aria-hidden="true"></div>
   <div class="wp-content">
     <div class="wp-left">
       <div id="wp-clock" class="wp-clock"></div>
@@ -159,12 +166,25 @@
           <select id="s-scale"><option value="1">Normal</option><option value="1.15">Large</option><option value="1.3">Extra large</option></select>
         </label>
         <label>Start in
-          <select id="s-view"><option value="week">Week view</option><option value="month">Month view</option></select>
+          <select id="s-view"><option value="day">Day view</option><option value="week">Week view</option><option value="month">Month view</option><option value="list">2-week list</option></select>
         </label>
         <label>Week starts on
           <select id="s-weekstart"><option value="0">Sunday</option><option value="1">Monday</option></select>
         </label>
       </div>
+      <div class="grid2">
+        <label>Seasonal look
+          <select id="s-season">
+            <option value="auto">Automatic (holidays and seasons)</option>
+            <option value="off">Off</option>
+            <optgroup label="Try one out" id="s-season-try"></optgroup>
+          </select>
+        </label>
+        <label>Birthday reminders
+          <select id="s-bdays"><option value="0">Off</option><option value="3">3 days ahead</option><option value="7">1 week ahead</option><option value="14">2 weeks ahead</option></select>
+        </label>
+      </div>
+      <p class="hint">Birthday reminders look for events with “birthday”, “bday” or “anniversary” in the name.</p>
       <label class="check"><input id="s-24h" type="checkbox"> 24-hour clock</label>
     </section>
 
@@ -229,6 +249,7 @@
       </label>
       <p id="s-photos-status" class="hint"></p>
       <p class="hint">Add photos from your phones at your site address followed by <code>photos.html</code>, or from this iPad here. They’re private: only devices with your access key can see them.</p>
+      <button id="s-photo-gallery" class="pill-btn">🖼️ See all photos</button>
       <button id="s-photo-add" class="pill-btn">＋ Add photos from this iPad</button>
       <input id="s-photo-file" type="file" accept="image/*" multiple hidden>
       <p id="s-photo-add-result" class="hint"></p>

@@ -37,6 +37,8 @@
     theme: 'light',
     scale: '1',
     defaultView: 'week',
+    seasonal: 'auto',
+    birthdayDays: 7,
     weekStart: 0,
     use24h: false,
     idleMinutes: 3,
@@ -242,11 +244,25 @@
     renderLegend();
     renderCountdownChip();
     renderStatus();
-    if (state.view === 'month') renderMonth(); else renderWeek();
+    applySeason();
+    renderBirthdayChip();
+    renderCal();
     renderChores();
     renderNotes();
     if (state.mode === 'wallpaper') renderWallpaperInfo();
   }
+
+  function renderCal() {
+    if (state.view === 'month') renderMonth();
+    else if (state.view === 'day') renderDay();
+    else if (state.view === 'list') renderAgenda();
+    else renderWeek();
+    // Shrink the date label a little if it doesn't fit (e.g. when the Today button shows too).
+    const label = $('#range-label');
+    label.style.fontSize = '';
+    for (let size = 1.6; label.scrollWidth > label.clientWidth + 1 && size > 1.1; size -= 0.1) label.style.fontSize = size.toFixed(1) + 'rem';
+  }
+  const overlapsDay = (e, day, next) => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day));
 
   function renderLegend() {
     $('#legend').innerHTML = calendars().map((c) =>
@@ -321,7 +337,7 @@
       const mealBtn = meal ? `<button class="day-meal" data-meal="${dateKey}"><span>🍽️</span>${esc(meal)}</button>`
         : day >= today ? `<button class="day-meal empty" data-meal="${dateKey}">＋ Dinner</button>` : '';
       html += `<div class="day ${cls}">
-        <div class="day-head"><span class="dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dnum">${day.getDate()}</span></div>
+        <div class="day-head" data-goday="${dateKey}"><span class="dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dnum">${day.getDate()}</span></div>
         <div class="day-events">${evs.length ? cards : '<div class="day-empty">—</div>'}</div>
         ${mealBtn}
       </div>`;
@@ -388,6 +404,241 @@
       html += '</div>';
     }
     $('#cal').innerHTML = html + '</div></div>';
+  }
+
+  /* ----- Day view: one day, hour by hour ----- */
+
+  function renderDay() {
+    state.rendered = [];
+    const day = startOfDay(state.anchor), next = addDays(day, 1);
+    const now = new Date(), today = startOfDay(now), isToday = sameDay(day, now);
+    const evs = eventsBetween(day, next).filter(e => overlapsDay(e, day, next));
+    const allDay = evs.filter(e => e.allDay), timed = evs.filter(e => !e.allDay);
+    $('#range-label').textContent = isToday ? 'Today' : sameDay(day, addDays(today, 1)) ? 'Tomorrow'
+      : day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    $('#today-btn').classList.toggle('hidden', isToday);
+
+    // Show 7am–9pm, stretched to fit any earlier or later events.
+    const mins = (d) => d <= day ? 0 : d >= next ? 1440 : d.getHours() * 60 + d.getMinutes();
+    let first = 7, last = 21;
+    for (const e of timed) { first = Math.min(first, Math.floor(mins(e.start) / 60)); last = Math.max(last, Math.ceil(mins(e.end) / 60)); }
+    if (isToday) { first = Math.min(first, now.getHours()); last = Math.max(last, now.getHours() + 1); }
+    last = Math.min(24, Math.max(last, first + 1));
+
+    // Events that overlap sit side by side.
+    const items = timed.map(e => ({ e, s: Math.max(mins(e.start), first * 60), en: Math.min(Math.max(mins(e.end), mins(e.start) + 30), last * 60) }))
+      .sort((a, b) => a.s - b.s || b.en - a.en);
+    let group = [], groupEnd = -1;
+    const finish = () => {
+      const cols = [];
+      for (const it of group) {
+        let c = cols.findIndex(end => end <= it.s);
+        if (c < 0) { c = cols.length; cols.push(0); }
+        cols[c] = it.en; it.col = c;
+      }
+      group.forEach(it => { it.ncol = cols.length; });
+      group = [];
+    };
+    for (const it of items) {
+      if (group.length && it.s >= groupEnd) finish();
+      if (!group.length) groupEnd = it.en;
+      group.push(it); groupEnd = Math.max(groupEnd, it.en);
+    }
+    finish();
+
+    const pos = (m) => ((m - first * 60) / 60).toFixed(3);
+    let hours = '';
+    for (let h = first; h < last; h++) {
+      const label = settings.use24h ? `${pad(h)}:00` : `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
+      const past = isToday && h < now.getHours() ? ' past' : '';
+      hours += `<div class="dv-hour${past}" data-hour="${h}"><span class="dv-hl">${h === 12 && !settings.use24h ? 'Noon' : label}</span></div>`;
+    }
+    const current = timed.filter(e => e.start <= now && e.end > now), upcoming = timed.find(e => e.start > now);
+    const slots = items.map(it => {
+      let extra = {};
+      if (isToday && current.includes(it.e)) extra = { cls: 'now', badge: 'Now' };
+      else if (isToday && it.e === upcoming) extra = { cls: 'next', badge: untilText(it.e.start - now) };
+      if (it.en - it.s <= 45) extra.cls = (extra.cls || '') + ' short';
+      return `<div class="dv-slot" style="top:calc(var(--h) * ${pos(it.s)});height:calc(var(--h) * ${((it.en - it.s) / 60).toFixed(3)} - 3px);` +
+        `left:calc(${(100 * it.col / it.ncol).toFixed(2)}% + 2px);width:calc(${(100 / it.ncol).toFixed(2)}% - 4px)">${eventCard(it.e, day, now, extra)}</div>`;
+    }).join('');
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowLine = isToday && nowMin >= first * 60 && nowMin <= last * 60
+      ? `<div class="dv-now" style="top:calc(var(--h) * ${pos(nowMin)})"><span>${fmtTime(now)}</span></div>` : '';
+
+    // The side column: the date, weather, all-day events, dinner and a peek at tomorrow.
+    const key = ymdLocal(day), meal = Food.mealFor(key);
+    const tomorrow = eventsBetween(next, addDays(next, 1)).filter(e => overlapsDay(e, next, addDays(next, 1))).slice(0, 4);
+    const side = `<div class="dv-side">
+        <div class="dv-date"><div class="dv-dow">${day.toLocaleDateString(undefined, { weekday: 'long' })}</div>
+          <div class="dv-dnum">${day.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</div></div>
+        ${isToday && state.weather ? `<div class="dv-weather">${weatherText(true)}</div>` : ''}
+        ${allDay.length ? `<div class="dv-h">All day</div><div class="dv-allday">${allDay.map(e => eventCard(e, day, now)).join('')}</div>` : ''}
+        <div class="dv-h">Dinner</div>
+        <button class="day-meal ${meal ? '' : 'empty'}" data-meal="${key}">${meal ? `<span>🍽️</span>${esc(meal)}` : '＋ Dinner'}</button>
+        <div class="dv-h">${sameDay(next, addDays(today, 1)) ? 'Tomorrow' : next.toLocaleDateString(undefined, { weekday: 'long' })}</div>
+        <div class="dv-tomorrow">${tomorrow.length ? tomorrow.map(e => `<div class="dv-tm" style="--c:${esc(e.color)}"><span class="mdot"></span>
+          <span class="dv-tm-t">${e.allDay ? 'All day' : fmtTime(e.start)}</span> ${esc(e.title)}</div>`).join('') : '<div class="day-empty">Nothing yet</div>'}</div>
+        <button class="pill-btn dv-add" data-action="add-event-day">＋ Add event</button>
+      </div>`;
+
+    const old = $('#cal .dv-scroll'), keepScroll = old && state.dayShown === key ? old.scrollTop : null;
+    $('#cal').innerHTML = `<div class="dayview${isToday ? ' is-today' : ''}">
+        <div class="dv-scroll"><div class="dv-grid" style="height:calc(var(--h) * ${last - first})">${hours}${slots}${nowLine}</div></div>
+        ${side}</div>`;
+    // Make the hours fill the screen if there's room; otherwise scroll, starting near "now".
+    const sc = $('#cal .dv-scroll'), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    sc.style.setProperty('--h', Math.max(3.4 * rem, sc.clientHeight / (last - first)) + 'px');
+    if (keepScroll != null) sc.scrollTop = keepScroll;
+    else {
+      const focus = isToday ? nowMin : items.length ? items[0].s : first * 60;
+      sc.scrollTop = Math.max(0, (focus - first * 60) / 60 - 1) * parseFloat(sc.style.getPropertyValue('--h'));
+    }
+    state.dayShown = key;
+  }
+
+  /* ----- List view: the next two weeks ----- */
+
+  function renderAgenda() {
+    state.rendered = [];
+    const start = startOfDay(state.anchor), end = addDays(start, 14);
+    const now = new Date(), today = startOfDay(now);
+    const all = eventsBetween(start, end);
+    const last = addDays(end, -1), opts = { month: 'short', day: 'numeric' };
+    $('#range-label').textContent = `${start.toLocaleDateString(undefined, opts)}–${last.toLocaleDateString(undefined, start.getMonth() === last.getMonth() ? { day: 'numeric' } : opts)}`;
+    $('#today-btn').classList.toggle('hidden', sameDay(start, today));
+
+    const col = (from) => {
+      let html = '';
+      for (let i = 0; i < 7; i++) {
+        const day = addDays(start, from + i), next = addDays(day, 1);
+        const evs = all.filter(e => overlapsDay(e, day, next));
+        const key = ymdLocal(day), meal = Food.mealFor(key);
+        const tag = sameDay(day, today) ? 'Today' : sameDay(day, addDays(today, 1)) ? 'Tomorrow' : '';
+        const rows = evs.map(e => {
+          const idx = state.rendered.push(e) - 1;
+          const time = e.allDay ? 'All day' : e.start < day ? `until ${fmtTime(e.end)}` : fmtTime(e.start);
+          const done = !e.allDay && e.end < now ? ' done' : '';
+          return `<div class="ag-ev${done}" data-ev="${idx}" style="--c:${esc(e.color)}"><span class="ag-time">${time}</span>
+            <span class="ag-bar"></span><span class="ag-title">${esc(e.title)}</span>${e.calName ? `<span class="ag-who">${esc(e.calName)}</span>` : ''}</div>`;
+        }).join('');
+        html += `<div class="ag-day${evs.length ? '' : ' empty'}${tag === 'Today' ? ' today' : ''}${day < today ? ' past' : ''}">
+          <div class="ag-head" data-goday="${key}"><span class="ag-dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span>
+            <span class="ag-dnum">${day.getDate()}</span>${tag ? `<span class="ag-tag">${tag}</span>` : ''}
+            ${evs.length ? '' : '<span class="ag-none">Nothing planned</span>'}
+            ${meal ? `<span class="ag-meal">🍽️ ${esc(meal)}</span>` : ''}</div>
+          ${rows}</div>`;
+      }
+      return html;
+    };
+    $('#cal').innerHTML = `<div class="agenda"><div class="ag-col">${col(0)}</div><div class="ag-col">${col(7)}</div></div>`;
+  }
+
+  /* ----- Birthday reminders ----- */
+
+  const BDAY = /birthday|\bb-?day\b|anniversary/i;
+  // "Mom's birthday 🎂" → "Mom", for the grocery-list card reminder.
+  function bdayName(title) {
+    const s = forSpeech(title).replace(/\bhappy\b/ig, '').replace(/(['’]s)?\s*\b(birthday|b-?day|anniversary)\b/ig, ' ')
+      .replace(/[:\-–—!()]/g, ' ').replace(/\s+/g, ' ').trim();
+    return s.length <= 30 ? s : '';
+  }
+  function upcomingBirthdays() {
+    const ahead = Number(settings.birthdayDays ?? 7);
+    if (!ahead) return [];
+    const today = startOfDay(new Date()), seen = new Set();
+    return eventsBetween(today, addDays(today, ahead + 1))
+      .filter(e => BDAY.test(e.title) && e.start >= today)
+      .sort((a, b) => a.start - b.start)
+      .filter(e => { const k = e.title.toLowerCase() + startOfDay(e.start).toDateString(); return !seen.has(k) && seen.add(k); })
+      .map(e => {
+        const day = startOfDay(e.start), days = Math.round((day - today) / 86400000);
+        const weekday = day.toLocaleDateString(undefined, { weekday: 'long' });
+        const name = bdayName(e.title), anniv = /anniversary/i.test(e.title);
+        return {
+          title: e.title, days, color: e.color,
+          whenShort: days === 0 ? 'today!' : days === 1 ? 'tomorrow' : days < 7 ? weekday : `in ${days} days`,
+          whenLong: days === 0 ? 'is today!' : days === 1 ? 'is tomorrow' : days < 7 ? `is on ${weekday}` : `is in ${days} days`,
+          card: `${anniv ? 'Anniversary' : 'Birthday'} card${name ? ' for ' + name : ''}`
+        };
+      });
+  }
+  function renderBirthdayChip() {
+    const b = upcomingBirthdays();
+    $('#bday-chip').innerHTML = b.length ? `${b[0].title.includes('🎂') ? '' : '🎂 '}${esc(b[0].title)} · ${esc(b[0].whenShort)}${b.length > 1 ? ` <b>+${b.length - 1}</b>` : ''}` : '';
+  }
+  function openBirthdays() {
+    const list = upcomingBirthdays();
+    const onList = (t) => Food.todo().some(i => i.text.toLowerCase() === t.toLowerCase());
+    const draw = () => {
+      $('#modal-body').innerHTML = `<h3>🎂 Coming up</h3>` + list.map((b, i) => `
+        <div class="bd-row"><div><div class="bd-title">${esc(b.title)}</div><div class="bd-when">${esc(b.whenLong.replace(/^is /, ''))}</div></div>
+          ${onList(b.card) ? '<span class="bd-done">✓ Card on the grocery list</span>'
+            : `<button class="pill-btn" data-card="${i}">🛒 Add “${esc(b.card)}”</button>`}</div>`).join('');
+      $$('#modal-body [data-card]').forEach(btn => btn.onclick = () => { Food.addItems(list[Number(btn.dataset.card)].card); draw(); renderChores(); });
+    };
+    draw();
+    $('#modal').classList.remove('hidden');
+  }
+
+  /* ----- Seasonal look: colors and decorations that follow the calendar ----- */
+
+  const SEASONS = {
+    newyear: { name: 'New Year', icon: '🎉', deco: ['🎉', '✨', '🎊', '⭐'], color: '#b8902a' },
+    winter: { name: 'Winter', icon: '❄️', deco: ['❄️', '❄️', '⛄️'], color: '#4a7fb5' },
+    valentines: { name: 'Valentine’s Day', icon: '💕', deco: ['💕', '❤️', '💗'], color: '#d0517a' },
+    stpatricks: { name: 'St. Patrick’s Day', icon: '☘️', deco: ['☘️', '🍀', '🌈'], color: '#3a9a5b' },
+    easter: { name: 'Easter', icon: '🐣', deco: ['🐣', '🌷', '🥚', '🐰'], color: '#9b6fc6' },
+    spring: { name: 'Spring', icon: '🌸', deco: ['🌸', '🌷', '🌼', '🦋'], color: '#c9608a' },
+    summer: { name: 'Summer', icon: '☀️', deco: ['☀️', '🌊', '🍉', '🌴'], color: '#e0861b' },
+    july4: { name: 'Fourth of July', icon: '🎆', deco: ['🎆', '⭐', '🎇', '🇺🇸'], color: '#2f5fae' },
+    fall: { name: 'Fall', icon: '🍂', deco: ['🍂', '🍁', '🍃', '🍎'], color: '#c2621f' },
+    halloween: { name: 'Halloween', icon: '🎃', deco: ['🎃', '🦇', '👻', '🍬'], color: '#e06b14' },
+    thanksgiving: { name: 'Thanksgiving', icon: '🦃', deco: ['🍂', '🍁', '🦃', '🥧'], color: '#b05e27' },
+    christmas: { name: 'Christmas', icon: '🎄', deco: ['❄️', '🎄', '⭐', '🎁'], color: '#c0392b' }
+  };
+  function easterDate(y) { // the usual "computus" formula
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    return new Date(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+  }
+  const thanksgivingDate = (y) => new Date(y, 10, 1 + ((4 - new Date(y, 10, 1).getDay() + 7) % 7) + 21);
+  function seasonFor(d) {
+    const day = startOfDay(d), y = day.getFullYear(), m = day.getMonth() + 1, md = m * 100 + day.getDate();
+    const easter = easterDate(y), tg = thanksgivingDate(y);
+    if (md >= 1227 || md <= 102) return 'newyear';
+    if (day >= addDays(easter, -7) && day <= addDays(easter, 1)) return 'easter';
+    if (md >= 207 && md <= 214) return 'valentines';
+    if (md >= 314 && md <= 317) return 'stpatricks';
+    if (md >= 701 && md <= 705) return 'july4';
+    if (m === 10) return 'halloween';
+    if (m === 11 && day <= addDays(tg, 1)) return 'thanksgiving';
+    if (m >= 11) return 'christmas';
+    if (md >= 320 && md <= 531) return 'spring';
+    if (m >= 6 && m <= 8) return 'summer';
+    if (m === 9) return 'fall';
+    return 'winter';
+  }
+  function applySeason() {
+    const pick = settings.seasonal || 'auto';
+    const key = pick === 'off' ? '' : SEASONS[pick] ? pick : seasonFor(new Date());
+    if (key === state.season) return;
+    state.season = key;
+    const s = SEASONS[key];
+    document.body.classList.toggle('season', !!s);
+    document.body.style.setProperty('--season', s ? s.color : '');
+    $('#today-label').dataset.icon = s ? ' ' + s.icon : '';
+    // A few faint emoji tucked into the top bar…
+    const spots = [[24, -22, 3.2, -14], [36, 52, 1.7, 12], [61, -14, 2.4, 18], [70, 48, 1.5, -8], [49, 62, 1.3, 25]];
+    $('#season-deco').innerHTML = s ? spots.map(([l, t, z, r], i) =>
+      `<span style="left:${l}%;top:${t}%;font-size:${z}rem;transform:rotate(${r}deg)">${s.deco[i % s.deco.length]}</span>`).join('') : '';
+    // …and slowly falling ones on the wallpaper.
+    $('#wp-season').innerHTML = s ? Array.from({ length: 14 }, (_, i) => {
+      const dur = 18 + (i * 7) % 13;
+      return `<span style="left:${(i * 7.1 + (i % 3) * 2.3) % 98}%;font-size:${1.3 + (i * 13 % 10) / 8}rem;animation-duration:${dur}s;` +
+        `animation-delay:-${(i * 5.3) % dur}s;--sway:${(i % 2 ? 1 : -1) * (2 + i % 3)}rem">${s.deco[i % s.deco.length]}</span>`;
+    }).join('') : '';
   }
 
   /* ----- Countdowns ----- */
@@ -556,6 +807,8 @@
 
   function navigate(dir) {
     if (state.view === 'month') state.anchor = new Date(state.anchor.getFullYear(), state.anchor.getMonth() + dir, 1);
+    else if (state.view === 'day') state.anchor = addDays(startOfDay(state.anchor), dir);
+    else if (state.view === 'list') state.anchor = addDays(startOfDay(state.anchor), 14 * dir);
     else state.anchor = addDays(state.anchor, 7 * dir);
     render();
   }
@@ -709,7 +962,8 @@
     $('#wp-clock').innerHTML = clockHTML(now);
     $('#wp-date').textContent = fmtLongDate(now);
     $('#wp-weather').innerHTML = weatherText(true);
-    $('#wp-countdown').innerHTML = upcomingCountdowns().slice(0, 2).map(c => `<div>${countdownHTML(c)}</div>`).join('');
+    $('#wp-countdown').innerHTML = upcomingBirthdays().slice(0, 2).map(b => `<div>${b.title.includes('🎂') ? '' : '🎂 '}${esc(b.title)} ${esc(b.whenLong)}</div>`).join('') +
+      upcomingCountdowns().slice(0, 2).map(c => `<div>${countdownHTML(c)}</div>`).join('');
     $('#wp-chores').textContent = choresWallpaperText();
     $('#wp-meal').textContent = mealWallpaperText();
 
@@ -883,6 +1137,8 @@
       ? `${evs.length === 1 ? 'There’s one thing' : `There are ${evs.length} things`} on the calendar ${h < 12 ? 'today' : 'for the rest of today'}: ${sayList(evs.map(sayEvent))}.`
       : `There’s nothing ${h < 12 ? '' : 'else '}on the calendar today.`);
 
+    const bdays = upcomingBirthdays();
+    if (bdays.length) parts.push(`Don’t forget: ${sayList(bdays.map(b => `${b.title} ${b.whenLong}`))}.`);
     const meal = Food.mealFor(today);
     if (meal) parts.push(`Dinner tonight is ${meal}.`);
     const left = Chores.today().filter(x => !x.done).length;
@@ -1008,6 +1264,9 @@
     $('#s-theme').value = draft.theme;
     $('#s-scale').value = draft.scale;
     $('#s-view').value = draft.defaultView;
+    $('#s-season-try').innerHTML = Object.entries(SEASONS).map(([k, v]) => `<option value="${k}">${v.icon} ${esc(v.name)}</option>`).join('');
+    $('#s-season').value = draft.seasonal || 'auto';
+    $('#s-bdays').value = String(draft.birthdayDays ?? 7);
     $('#s-weekstart').value = String(draft.weekStart);
     $('#s-24h').checked = draft.use24h;
     $('#s-idle').value = String(draft.idleMinutes);
@@ -1049,11 +1308,14 @@
   // New events start on today, or on the first day shown if you've moved to another week or month.
   function defaultEventDate() {
     const today = startOfDay(new Date());
-    const first = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1) : weekStartOf(state.anchor);
-    const last = state.view === 'month' ? new Date(first.getFullYear(), first.getMonth() + 1, 1) : addDays(first, 7);
+    const first = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1)
+      : state.view === 'week' ? weekStartOf(state.anchor) : startOfDay(state.anchor);
+    const last = state.view === 'month' ? new Date(first.getFullYear(), first.getMonth() + 1, 1)
+      : addDays(first, state.view === 'day' ? 1 : state.view === 'list' ? 14 : 7);
     return today >= first && today < last ? today : first;
   }
   function ymdLocal(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+  function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
 
   function renderAddedCals() {
     const list = calendars().filter(c => c.linkId);
@@ -1126,6 +1388,8 @@
     draft.theme = $('#s-theme').value;
     draft.scale = $('#s-scale').value;
     draft.defaultView = $('#s-view').value;
+    draft.seasonal = $('#s-season').value;
+    draft.birthdayDays = Number($('#s-bdays').value);
     draft.weekStart = Number($('#s-weekstart').value);
     draft.use24h = $('#s-24h').checked;
     draft.idleMinutes = Number($('#s-idle').value);
@@ -1150,6 +1414,71 @@
       date: row.querySelector('.cd-date').value
     }));
   }
+
+  /* ----- All photos, with delete (opened from ⚙︎ → Wallpaper) ----- */
+
+  const Gallery = {
+    el: null, armed: null, thumbs: new Map(),
+    isOpen() { return !!this.el && !this.el.classList.contains('hidden'); },
+    open() {
+      if (!this.el) {
+        this.el = document.createElement('div');
+        this.el.className = 'ch-modal gallery-modal hidden';
+        document.body.appendChild(this.el);
+        this.el.onclick = (e) => this.click(e);
+      }
+      this.armed = null;
+      this.render();
+      this.el.classList.remove('hidden');
+    },
+    close() {
+      this.el.classList.add('hidden');
+      for (const url of this.thumbs.values()) URL.revokeObjectURL(url);
+      this.thumbs.clear();
+    },
+    render() {
+      const phone = Photos.list().slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      const folder = state.folderPhotos || [];
+      const tile = (p) => `<div class="gl-tile" data-id="${esc(p.id)}"${this.thumbs.has(p.id) ? ` style="background-image:url('${this.thumbs.get(p.id)}')"` : ''}>
+          <button class="gl-del ${this.armed === p.id ? 'armed' : ''}" data-del="${esc(p.id)}">${this.armed === p.id ? 'Delete?' : '🗑️'}</button></div>`;
+      const scroll = this.el.querySelector('.gl-body') ? this.el.querySelector('.gl-body').scrollTop : 0;
+      this.el.innerHTML = `<div class="ch-card gl-card">
+        <div class="gl-head"><h2>All photos</h2><button class="pill-btn" data-gl="close">Done</button></div>
+        <div class="gl-body">
+          <div class="ch-label">From phones and this iPad (${phone.length})</div>
+          ${phone.length ? `<p class="hint">Tap 🗑️, then tap again to delete. Deleted photos disappear from every device.</p><div class="gl-grid">${phone.map(tile).join('')}</div>`
+            : '<p class="hint">None yet. Add some from a phone or with “＋ Add photos from this iPad”.</p>'}
+          ${folder.length ? `<div class="ch-label">In the GitHub photos folder (${folder.length})</div>
+            <p class="hint">These live in your GitHub repo. To remove one, delete it there and take its name out of <code>photos/photos.json</code>.</p>
+            <div class="gl-grid">${folder.map(u => `<div class="gl-tile folder" style="background-image:url('${esc(u)}')"></div>`).join('')}</div>` : ''}
+        </div></div>`;
+      this.el.querySelector('.gl-body').scrollTop = scroll;
+      this.loadThumbs(phone.filter(p => !this.thumbs.has(p.id)));
+    },
+    async loadThumbs(list) {
+      for (const p of list) {
+        try {
+          const url = await Photos.objectURL(p.id, true);
+          if (!this.isOpen()) { URL.revokeObjectURL(url); return; }
+          this.thumbs.set(p.id, url);
+          const t = this.el.querySelector(`.gl-tile[data-id="${CSS.escape(p.id)}"]`);
+          if (t) t.style.backgroundImage = `url('${url}')`;
+        } catch (e) { /* not uploaded yet, or offline: leave it blank */ }
+      }
+    },
+    click(e) {
+      if (e.target === this.el || e.target.closest('[data-gl="close"]')) { this.close(); return; }
+      const del = e.target.closest('[data-del]');
+      if (!del) { if (this.armed) { this.armed = null; this.render(); } return; }
+      const id = del.dataset.del;
+      if (this.armed !== id) { this.armed = id; this.render(); return; }
+      this.armed = null;
+      Photos.Store.remove(id);
+      if (this.thumbs.has(id)) { URL.revokeObjectURL(this.thumbs.get(id)); this.thumbs.delete(id); }
+      this.render();
+      $('#s-photos-status').textContent = photosStatusText();
+    }
+  };
 
   function photosStatusText() {
     const n = Photos.list().length;
@@ -1331,6 +1660,7 @@
     const now = new Date();
     $('#clock').innerHTML = clockHTML(now);
     $('#today-label').textContent = fmtLongDate(now);
+    if (now.getHours() === 0 && now.getMinutes() === 0 && now.getSeconds() === 0) applySeason();
     if (state.mode === 'wallpaper') { $('#wp-clock').innerHTML = clockHTML(now); }
     if (state.mode === 'night' && now.getSeconds() === 0) updateNightClock();
     if (state.mode === 'night') $('#night-clock').innerHTML = clockHTML(now);
@@ -1344,7 +1674,7 @@
       }
     }
     // Every minute, move the "now" line and the "in 20 min" labels.
-    if (now.getSeconds() === 0 && state.mode === 'active' && state.view === 'week') renderWeek();
+    if (now.getSeconds() === 0 && state.mode === 'active' && state.view !== 'month') renderCal();
     // New day: redraw so "today" moves.
     if (now.toDateString() !== state.lastDay) {
       state.lastDay = now.toDateString();
@@ -1368,6 +1698,7 @@
     $('#today-btn').onclick = goToday;
     $$('.seg button').forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
     $('#settings-btn').onclick = openSettings;
+    $('#bday-chip').onclick = openBirthdays;
     $('#chores-panel .panel-tabs').onclick = (e) => {
       const b = e.target.closest('[data-tab]');
       if (b) { state.panelTab = b.dataset.tab; renderChores(); }
@@ -1400,10 +1731,15 @@
     $('#cal').onclick = (e) => {
       const meal = e.target.closest('[data-meal]');
       if (meal) { Food.MealEditor.open(meal.dataset.meal); return; }
+      if (e.target.closest('[data-action="add-event-day"]')) { Events.Editor.open(null, { date: ymdLocal(state.anchor) }); return; }
       const card = e.target.closest('[data-ev]');
       if (card) { openEvent(state.rendered[Number(card.dataset.ev)]); return; }
       const cell = e.target.closest('[data-day]');
-      if (cell) { state.anchor = new Date(Number(cell.dataset.day)); state.view = 'week'; render(); }
+      if (cell) { state.anchor = new Date(Number(cell.dataset.day)); state.view = 'day'; render(); return; }
+      const go = e.target.closest('[data-goday]');
+      if (go) { state.anchor = parseYmd(go.dataset.goday); state.view = 'day'; render(); return; }
+      const hour = e.target.closest('[data-hour]');
+      if (hour) Events.Editor.open(null, { date: ymdLocal(state.anchor), start: `${pad(Number(hour.dataset.hour))}:00` });
     };
 
     // Swipe left/right to change week or month.
@@ -1473,6 +1809,7 @@
     $('#s-motion').onchange = () => { readSettingsForm(); Motion.error = ''; updateMotionForMode(); };
     $('#s-motion-sens').onchange = () => { readSettingsForm(); updateMeter(); };
     $('#s-photo-add').onclick = () => $('#s-photo-file').click();
+    $('#s-photo-gallery').onclick = () => Gallery.open();
     $('#s-photo-file').onchange = async (e) => {
       const files = [...e.target.files];
       e.target.value = '';
@@ -1541,7 +1878,7 @@
     Food.Store.init(() => settings);
     Food.Store.onChange(() => {
       renderChores();
-      if (state.mode === 'active' && state.view === 'week') renderWeek();
+      if (state.mode === 'active' && state.view !== 'month') renderCal();
       if (state.mode === 'wallpaper') $('#wp-meal').textContent = mealWallpaperText();
     });
     Food.wireGroceries($('#panel-groceries'));
@@ -1552,6 +1889,7 @@
       refreshPhotoList();
       Photos.prefetchAll();
       if (!$('#settings').classList.contains('hidden')) $('#s-photos-status').textContent = photosStatusText();
+      if (Gallery.isOpen()) Gallery.render();
     });
     Notes.Store.init(() => settings);
     Notes.Store.onChange(() => {
