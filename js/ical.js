@@ -338,7 +338,7 @@
           if (!(durMs === 0 && !allDay && t >= rs && t < re)) continue;
         }
         result.push({
-          uid: ev.uid, title: ev.title || '(No title)', location: ev.location || '',
+          uid: ev.uid, recurring: !!(ev.rrule || ev.recurrenceId), title: ev.title || '(No title)', location: ev.location || '',
           description: ev.description || '', allDay, start: sd, end
         });
       }

@@ -212,12 +212,14 @@
     for (const c of cals) if (cache[c.key]) state.templates[c.key] = ICal.parse(cache[c.key].text);
     state.syncErrors = errors;
     if (Object.keys(cache).length) state.lastSync = new Date();
+    Events.Google.tidy(googleFeedCheck);
     render();
   }
 
   // All events between two dates, tagged with whose they are, sorted for display.
   function eventsBetween(start, end) {
     const out = [];
+    const hiddenByGoogle = new Set(Events.Google.shadows().filter(x => x.google.kind !== 'new').map(x => x.google.uid));
     calendars().forEach((c) => {
       if (state.hidden.has(c.key)) return;
       const seen = new Set(); // the same event on two of one person's calendars shows once
@@ -225,14 +227,40 @@
         const key = `${e.uid}|${+e.start}|${e.title}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        e.person = c.key; e.color = c.color; e.calName = c.name;
+        if (c.slot && hiddenByGoogle.has(e.uid)) continue; // changed or deleted here; Google's feed hasn't caught up yet
+        e.person = c.key; e.color = c.color; e.calName = c.name; e.slot = c.slot;
         out.push(e);
       }
     });
-    // Events added on the wall or a phone.
-    if (!state.hidden.has('added')) out.push(...Events.between(start, end));
+    // Events added on the wall or a phone (plus stand-ins for ones just saved to Google).
+    if (!state.hidden.has('added')) {
+      const inFeed = new Set(out.map(e => e.uid));
+      out.push(...Events.between(start, end).filter(e => {
+        if (!e.google) return true;
+        if (state.hidden.has('s' + e.google.slot)) return false;
+        return !(e.google.kind === 'new' && inFeed.has(e.google.uid));
+      }));
+    }
     out.sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start) || a.title.localeCompare(b.title));
     return out;
+  }
+
+  // Is this Google event in the latest feed, and does it match what was saved here?
+  function googleFeedCheck(slot, uid, shadow) {
+    const tpls = (state.templates['s' + slot] || []).filter(t => t.uid === uid);
+    if (!tpls.length) return { present: false, matches: false };
+    const day = parseYmd(shadow.date || ymdLocal(new Date())), occ = ICal.expand(tpls, day, addDays(day, 1));
+    const matches = occ.some(o => o.title === shadow.title && sameDay(o.start, day) &&
+      (shadow.allDay ? o.allDay : !o.allDay && `${pad(o.start.getHours())}:${pad(o.start.getMinutes())}` === shadow.start));
+    return { present: true, matches };
+  }
+  // Tell phones each Google calendar's name and color, and check which ones accept new events.
+  function refreshGoogle() {
+    Events.Google.load().then(slots => {
+      const names = {};
+      for (const s of slots) { const c = calendars().find(x => x.slot === s); if (c) names[s] = { name: c.name, color: c.color }; }
+      if (slots.length) Events.Google.setNames(names);
+    });
   }
 
   /* ================= 3. Drawing ================= */
@@ -1058,12 +1086,28 @@
       <div class="m-when">${when}</div>
       ${e.location ? `<div class="m-where">📍 ${esc(e.location)}</div>` : ''}
       ${e.description ? `<div class="m-desc">${esc(e.description.slice(0, 1200))}</div>` : ''}
-      ${e.added ? `<button class="pill-btn m-edit" data-edit-event="${esc(e.id)}">✏️ Edit event</button>` : ''}`;
+      ${e.added ? `<button class="pill-btn m-edit" data-edit-event="${esc(e.id)}">✏️ Edit event</button>`
+        : canEditInGoogle(e) ? `<button class="pill-btn m-edit" data-edit-google>✏️ Edit or delete</button>`
+        : e.slot && Events.Google.slots.includes(e.slot) && e.recurring ? '<p class="hint">This repeats, so change it in Google Calendar.</p>' : ''}`;
     const edit = $('#modal-body [data-edit-event]');
     if (edit) edit.onclick = () => { const rec = Events.get(edit.dataset.editEvent); closeModal(); if (rec) Events.Editor.open(rec); };
+    const gEdit = $('#modal-body [data-edit-google]');
+    if (gEdit) gEdit.onclick = () => {
+      closeModal();
+      const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      Events.Editor.open({
+        id: Events.Google.hashId(e.uid), type: 'event', title: e.title, date: ymdLocal(e.start), allDay: e.allDay,
+        start: e.allDay ? '09:00' : hm(e.start), end: e.allDay ? '10:00' : hm(e.end), who: 'family', repeat: 'none', where: e.location || '', createdAt: Date.now()
+      }, { google: { slot: e.slot, uid: e.uid } });
+    };
     $('#modal').classList.remove('hidden');
   }
   function closeModal() { $('#modal').classList.add('hidden'); }
+  // Google events can be changed from here if that person's helper script is set up (one-off events, one day long).
+  function canEditInGoogle(e) {
+    return !!e.slot && Events.Google.slots.includes(e.slot) && !e.recurring && !!e.uid &&
+      (e.allDay ? Math.round((e.end - e.start) / 86400000) <= 1 : sameDay(e.start, new Date(e.end - 1)));
+  }
 
   function navigate(dir) {
     if (state.view === 'month') state.anchor = new Date(state.anchor.getFullYear(), state.anchor.getMonth() + dir, 1);
@@ -1849,6 +1893,7 @@
     refreshPhotoList();
     updateWeather();
     if (calendarsChanged) { localStorage.removeItem(CACHE_KEY); syncCalendars(); }
+    refreshGoogle();
     restartRefreshTimer();
   }
 
@@ -2232,7 +2277,12 @@
     });
     Food.wireGroceries($('#panel-groceries'));
     Events.Store.init(() => settings);
-    Events.configure({ use24h: () => settings.use24h, onChange: () => render() });
+    Events.configure({
+      use24h: () => settings.use24h, onChange: () => render(),
+      // Google's feed (and Cloudflare's 2-minute cache) need a moment: refresh a couple of times.
+      onGoogle: () => { setTimeout(syncCalendars, 30000); setTimeout(syncCalendars, 150000); }
+    });
+    refreshGoogle();
     Photos.Store.init(() => settings);
     Photos.Store.onChange(() => {
       refreshPhotoList();

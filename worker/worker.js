@@ -13,6 +13,11 @@
  *   ACCESS_KEY       (Secret) any long random password; type the same thing into the app's Settings
  *   ALLOWED_ORIGINS  (Text, optional) your site address, e.g. https://yourname.github.io
  *
+ * Optional, for two-way Google sync (adding/changing events in Google Calendar from the wall):
+ *   GCAL_KEY         (Secret) a long random password, also pasted into each Google helper script
+ *   GCAL_1, GCAL_2 … (Secret) the Web app URL of the helper script for CAL_1's person, CAL_2's, …
+ *                    (see google/calendar-helper.gs)
+ *
  * Binding for sticky notes, chores and photos (Worker → Settings → Bindings → Add → D1 database):
  *   DB               a free D1 database; its tables are created automatically
  *
@@ -29,6 +34,8 @@
  *                    GET /cal/link/<id>                             (fetch one of those calendars)
  *                    GET /events, PUT /events/<id>                  (events added on the wall or a phone)
  *                    GET /food, PUT /food/<id>                      (grocery list and dinner plan)
+ *                    GET /gcal                                       (which calendars accept new events)
+ *                    POST /gcal/<n>                                  (add / change / delete in that Google Calendar)
  */
 
 export default {
@@ -37,7 +44,7 @@ export default {
     const allowed = (env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
     const cors = {
       'Access-Control-Allow-Origin': allowed.includes('*') ? '*' : (allowed.includes(origin) ? origin : allowed[0]),
-      'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
       'Access-Control-Expose-Headers': 'X-Cal-Links, X-Cal-Errors',
       'Access-Control-Max-Age': '86400',
@@ -52,7 +59,10 @@ export default {
     const storeMatch = url.pathname.match(/^\/(notes|chores|photos|calendars|events|food)(\/|$)/);
     const store = storeMatch && storeMatch[1];
     const photoMatch = url.pathname.match(/^\/photo-data\/([A-Za-z0-9_-]{1,60})$/);
-    if (request.method !== 'GET' && !((store || photoMatch) && request.method === 'PUT')) return reply('Method not allowed', 405);
+    const gcalMatch = url.pathname.match(/^\/gcal\/(\d{1,2})$/);
+    if (request.method !== 'GET' && !((store || photoMatch) && request.method === 'PUT') && !(gcalMatch && request.method === 'POST')) {
+      return reply('Method not allowed', 405);
+    }
 
     if (url.pathname === '/' || url.pathname === '') {
       return reply('Wall calendar proxy is running ✅', 200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -64,6 +74,11 @@ export default {
     if (!safeEqual(auth, `Bearer ${env.ACCESS_KEY}`)) return reply('Unauthorized', 401);
 
     if (store) return handleStore(store, request, env, url, reply);
+    if (url.pathname === '/gcal' && request.method === 'GET') {
+      const slots = Object.keys(env).map(k => (k.match(/^GCAL_(\d{1,2})$/) || [])[1]).filter(Boolean).map(Number).sort((a, b) => a - b);
+      return reply(JSON.stringify({ slots: env.GCAL_KEY ? slots : [], keySet: !!env.GCAL_KEY }), 200, { 'Content-Type': 'application/json; charset=utf-8' });
+    }
+    if (gcalMatch) return handleGcal(gcalMatch[1], request, env, reply);
     if (photoMatch) return handlePhotoData(photoMatch[1], request, env, reply);
 
     // A calendar link that was added in the app (stored in the database, never in the code).
@@ -90,6 +105,48 @@ export default {
     return serveCalendars(links, reply);
   }
 };
+
+// Pass an add / change / delete on to that person's Google helper script, adding the secret key.
+async function handleGcal(n, request, env, reply) {
+  const json = { 'Content-Type': 'application/json; charset=utf-8' };
+  const fail = (error, status = 200) => reply(JSON.stringify({ ok: false, error }), status, json);
+  const target = String(env[`GCAL_${n}`] || '').trim();
+  if (!env.GCAL_KEY) return fail('GCAL_KEY is not set in Cloudflare', 501);
+  if (!target) return fail(`No GCAL_${n} secret set`, 404);
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(target)) {
+    return fail(`GCAL_${n} should be the helper's Web app URL (https://script.google.com/macros/s/…/exec)`, 500);
+  }
+  const text = await request.text();
+  if (text.length > 20000) return fail('Too big', 413);
+  let body;
+  try { body = JSON.parse(text); } catch (e) { return fail('Bad request', 400); }
+  if (!['ping', 'create', 'update', 'delete'].includes(body.action)) return fail('Unknown action', 400);
+  const out = { action: body.action, key: env.GCAL_KEY };
+  if (body.uid != null) out.uid = String(body.uid).slice(0, 300);
+  if (body.event && typeof body.event === 'object') {
+    const e = body.event;
+    out.event = {
+      title: String(e.title || '').slice(0, 200), where: String(e.where || '').slice(0, 200), allDay: !!e.allDay,
+      date: String(e.date || '').slice(0, 10), startISO: String(e.startISO || '').slice(0, 40), endISO: String(e.endISO || '').slice(0, 40),
+      repeat: ['weekly', 'yearly'].includes(e.repeat) ? e.repeat : 'none'
+    };
+  }
+  let res;
+  try {
+    res = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out), redirect: 'follow' });
+  } catch (e) {
+    return fail('Could not reach the Google helper script');
+  }
+  const answer = await res.text();
+  try {
+    const data = JSON.parse(answer);
+    return reply(JSON.stringify({ ok: !!data.ok, error: data.error || '', uid: data.uid || '', calendar: data.calendar || '' }), 200, json);
+  } catch (e) {
+    // Google sends a web page instead of an answer when the script isn't shared with "Anyone".
+    return fail(res.status === 404 ? 'Google helper not found: check the GCAL URL'
+      : 'The Google helper answered with a web page. In Apps Script, deploy it as a Web app with access for "Anyone".');
+  }
+}
 
 // Fetch one or more calendar links and send them back as one calendar.
 async function serveCalendars(links, reply) {

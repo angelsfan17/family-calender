@@ -175,7 +175,37 @@ Tap **＋ Event** (in the row under the clock) to put something on the wall that
 - **Pick:** a date, a time (or All day), who it's for (anyone from your People list, or **Family**), and whether it **repeats every week** or **every year**. Where is optional.
 - **To change or delete one:** tap it on the calendar, then **✏️ Edit event**. Delete needs two taps.
 - **On your phones:** open your site address with `events.html` on the end (or tap **📅 Events** on the notes, chores or photos page). You'll see the next 30 days and can add or edit events.
-- These events are only on the wall and your phones. **They don't appear in Google Calendar**, because the wall can read Google but not write to it.
+- Without the extra setup below, these events are only on the wall and your phones. With **two-way Google sync** set up, you can choose **Save to: Google** and they go into your real Google Calendar.
+
+### Two-way Google sync 🔁 (optional, about 10 minutes per person)
+Once this is set up, events you add on the wall or a phone can go **straight into your Google Calendar**. You can also **edit or delete Google events from the wall**.
+
+**How it works:** each person adds a small helper script to their own Google account. The script can only touch their calendar, and only when the Worker sends the right password. Your Google password and private links never leave Google or Cloudflare.
+
+**Step A — make up a password (once).** Make a long random password, for example by mashing the keyboard for 30+ characters. In Cloudflare, open your Worker → **Settings → Variables and Secrets → Add**. Choose type **Secret**, name it `GCAL_KEY`, paste the password and save. (This is different from your ACCESS_KEY.)
+
+**Step B — each person, in their own Google account:**
+1. Go to [script.google.com](https://script.google.com) → **New project**.
+2. Delete the sample code. Open [`google/calendar-helper.gs`](google/calendar-helper.gs) from this folder, copy all of it, and paste it in.
+3. Near the top, replace `PASTE-THE-SAME-PASSWORD-AS-GCAL_KEY-HERE` with the password from Step A (keep the quotes). Click 💾 **Save**.
+4. Click **Deploy → New deployment**. Click the ⚙︎ next to "Select type" and choose **Web app**. Set **Execute as: Me** and **Who has access: Anyone**, then click **Deploy**.
+5. Google asks you to **Authorize access**. Pick your account. You'll see "Google hasn't verified this app": that's normal for your own script. Click **Advanced → Go to (your project) (unsafe) → Allow**. It only gets access to your calendar.
+6. Copy the **Web app URL** (it ends in `/exec`).
+7. In Cloudflare, add another **Secret**: name it `GCAL_1` if this person's calendar is `CAL_1`, `GCAL_2` for `CAL_2`, and so on. Paste the URL and save.
+
+**Step C — update the Worker:** paste the newest `worker/worker.js` into Cloudflare and click **Deploy**.
+
+**Using it:**
+- **＋ Event** now has a **Save to** row. Picking a person whose Google calendar is set up selects **Google · their name** for you. You can still pick **📱 Just this calendar app** instead.
+- The event shows on the wall right away. Google's calendar feed can take a few minutes to catch up, so the wall keeps a temporary copy until it does.
+- **To change or delete a Google event:** tap it on the wall, then **✏️ Edit or delete**. Repeating events, and events that span several days, have to be changed in Google Calendar itself.
+- It works on the phone Events page too.
+
+**Good to know:**
+- The helper writes to the person's **main** Google calendar. To use another of their calendars, paste its Calendar ID into `CALENDAR_ID` in the script (Google Calendar → Settings → that calendar → Integrate calendar), then **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. Do the same "new version" step any time you change the script; the URL stays the same.
+- A work or school Google account may not allow this. Personal Gmail accounts do.
+- Keep the Web app URL and the password private, like your calendar links. If one leaks, change `GCAL_KEY` in Cloudflare and in each script (and deploy a new version).
+- Want to turn it off? Delete the `GCAL_` secrets in Cloudflare. To remove it fully, delete the project in script.google.com.
 
 ### Photos from your phones 📸
 Add photos to the wallpaper slideshow straight from your phones.
@@ -303,6 +333,7 @@ Want it right away? Tap **⚙︎ → Check for updates now**. You can turn autom
 | `photos.html`, `js/photos-page.js` | The phone page for photos |
 | `js/events.js` | Events added on the wall or a phone: the form, repeats, showing them |
 | `events.html`, `js/events-page.js` | The phone page for events |
+| `google/calendar-helper.gs` | The helper script for two-way Google sync (each person pastes it into script.google.com) |
 | `food.html`, `js/food-page.js` | The phone page for dinners and groceries |
 | `js/food.js` | Groceries and the meal plan (shared by the wall and phones) |
 | `photos/` | Wallpaper photos + `photos.json` list |

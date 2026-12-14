@@ -727,3 +727,7 @@ button.weather-mini:active { background: var(--soft); }
 .modal-card:has(.fc) { width: min(44rem, 94vw); }
 /* Room at the end so even the last sections can scroll to the top */
 .s-main { padding-bottom: 55vh; }
+
+/* ============ Two-way Google sync ============ */
+.ev-gcal { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; padding: 0.5rem 0.9rem; border-radius: 1.2rem; background: color-mix(in srgb, var(--c) 14%, var(--soft)); }
+.ev-gcal .dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--c); }
