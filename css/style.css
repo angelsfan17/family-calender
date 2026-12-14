@@ -731,3 +731,5 @@ button.weather-mini:active { background: var(--soft); }
 /* ============ Two-way Google sync ============ */
 .ev-gcal { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; padding: 0.5rem 0.9rem; border-radius: 1.2rem; background: color-mix(in srgb, var(--c) 14%, var(--soft)); }
 .ev-gcal .dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--c); }
+
+.ch-chip.ev-people-edit { --c: #8c7d70; border-style: dashed; opacity: 0.85; }

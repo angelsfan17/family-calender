@@ -22,7 +22,7 @@
   let host = { use24h: () => false, onChange: () => {} };
   function configure(opts) { host = Object.assign(host, opts); }
 
-  const people = () => (root.Chores && root.Chores.people ? root.Chores.people() : []);
+  const people = () => (root.Chores && root.Chores.people ? root.Chores.people().filter(p => (p.name || '').trim()) : []);
   const whoOf = (id) => people().find(p => p.id === id) || FAMILY;
   const list = () => Store.all().filter(x => x.type === 'event' && !(x.google && x.google.kind === 'deleted'));
 
@@ -203,7 +203,8 @@
           <div class="ev-gcal" style="--c:${esc(Google.info(this.gEdit.slot).color)}"><span class="dot"></span>Google Calendar · ${esc(Google.info(this.gEdit.slot).name)}</div>` : `
           <div class="ch-label">Who</div>
           <div class="ch-who">${[...people(), FAMILY].map(p =>
-            `<button class="ch-chip ${d.who === p.id ? 'on' : ''}" data-who="${p.id}" style="--c:${esc(p.color)}">${esc(p.name)}</button>`).join('')}</div>`}
+            `<button class="ch-chip ${d.who === p.id ? 'on' : ''}" data-who="${p.id}" style="--c:${esc(p.color)}">${esc(p.name)}</button>`).join('')}
+            ${root.Chores && root.Chores.Manager ? '<button class="ch-chip ev-people-edit" data-e="people">✏️ Edit people</button>' : ''}</div>`}
           ${this.isNew && Google.slots.length ? `<div class="ch-label">Save to</div>
           <div class="ch-who">
             <button class="ch-chip ${this.target() === 'app' ? 'on' : ''}" data-saveto="app" style="--c:#8c7d70">📱 Just this calendar app</button>
@@ -246,6 +247,7 @@
         const b = e.target.closest('button');
         if (!b || this.saving) return;
         const d = this.draft;
+        if (b.dataset.e === 'people') { this.close(); return root.Chores.Manager.open('people'); }
         if (b.dataset.saveto) { this.keepInputs(); this.saveTo = b.dataset.saveto === 'app' ? 'app' : Number(b.dataset.saveto); return this.render(); }
         if (b.dataset.who) { this.keepInputs(); d.who = b.dataset.who; return this.render(); }
         if (b.dataset.allday) { this.keepInputs(); d.allDay = b.dataset.allday === '1'; return this.render(); }

@@ -280,11 +280,15 @@
   // The list of all chores, plus the people list.
   const Manager = {
     el: null, armedPerson: null,
-    open() {
+    open(section) {
       if (!this.el) { this.el = modal('ch-manager-modal'); this.wire(); }
       this.armedPerson = null;
       this.render();
       this.el.classList.remove('hidden');
+      if (section === 'people') {
+        const h = this.el.querySelector('.ch-people-head');
+        if (h) setTimeout(() => h.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+      }
     },
     render() {
       if (!this.el) return;
@@ -298,8 +302,8 @@
                 <span class="ch-ms">${esc(p.name)} · ${esc(repeatText(ch))} · ${'⭐'.repeat(ch.stars || 1)}</span></button>`;
           }).join('') : '<p class="ch-empty">No chores yet.</p>'}</div>
           <button class="pill-btn" data-m="new">＋ New chore</button>
-          <h3>People</h3>
-          <p class="ch-hint">Who chores can be assigned to. Add anyone, even without a calendar.</p>
+          <h3 class="ch-people-head">People</h3>
+          <p class="ch-hint">Who chores and events can be for. Tap ✕ twice to remove someone. Add anyone, even without a calendar.</p>
           <div class="ch-people">${people().map(p => `
             <div class="ch-person" data-pid="${p.id}">
               <input class="ch-input ch-p-name" type="text" maxlength="30" value="${esc(p.name)}" placeholder="Name">
