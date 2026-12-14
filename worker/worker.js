@@ -13,11 +13,15 @@
  *   ACCESS_KEY       (Secret) any long random password; type the same thing into the app's Settings
  *   ALLOWED_ORIGINS  (Text, optional) your site address, e.g. https://yourname.github.io
  *
+ * Binding for sticky notes (Worker → Settings → Bindings → Add → D1 database):
+ *   DB               a free D1 database; the notes table is created automatically
+ *
  * Several calendars for one person? Put all their links in the same secret, separated by commas:
  *   https://calendar.google.com/…/basic.ics, https://calendar.google.com/…/basic.ics
  * They're combined into one calendar and shown in that person's color.
  *
  * The app asks for:  GET https://<your-worker>.workers.dev/cal/1   (with the access key)
+ *                    GET /notes, PUT /notes/<id>                    (sticky notes)
  */
 
 export default {
@@ -26,8 +30,8 @@ export default {
     const allowed = (env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
     const cors = {
       'Access-Control-Allow-Origin': allowed.includes('*') ? '*' : (allowed.includes(origin) ? origin : allowed[0]),
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization',
+      'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
       'Access-Control-Expose-Headers': 'X-Cal-Links, X-Cal-Errors',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin'
@@ -37,9 +41,10 @@ export default {
 
     // Browsers send this "may I?" check before the real request.
     if (request.method === 'OPTIONS') return reply(null, 204);
-    if (request.method !== 'GET') return reply('Method not allowed', 405);
-
     const url = new URL(request.url);
+    const isNotes = url.pathname === '/notes' || url.pathname.startsWith('/notes/');
+    if (request.method !== 'GET' && !(isNotes && request.method === 'PUT')) return reply('Method not allowed', 405);
+
     if (url.pathname === '/' || url.pathname === '') {
       return reply('Wall calendar proxy is running ✅', 200, { 'Content-Type': 'text/plain; charset=utf-8' });
     }
@@ -48,6 +53,8 @@ export default {
     if (!env.ACCESS_KEY) return reply('ACCESS_KEY is not set in Cloudflare', 500);
     const auth = request.headers.get('Authorization') || '';
     if (!safeEqual(auth, `Bearer ${env.ACCESS_KEY}`)) return reply('Unauthorized', 401);
+
+    if (isNotes) return handleNotes(request, env, url, reply);
 
     const m = url.pathname.match(/^\/cal\/(\d{1,2})$/);
     if (!m) return reply('Not found', 404);
@@ -113,6 +120,50 @@ function combine(texts) {
     return t.slice(start + 'BEGIN:VCALENDAR'.length, end).trim();
   });
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Wall Calendar//Combined//EN', ...inner, 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/* ---------- Sticky notes (stored in a free Cloudflare D1 database bound as DB) ---------- */
+
+let notesTableReady = false;
+
+async function handleNotes(request, env, url, reply) {
+  const json = { 'Content-Type': 'application/json; charset=utf-8' };
+  if (!env.DB) return reply(JSON.stringify({ error: 'Notes database (DB) is not set up' }), 501, json);
+
+  if (!notesTableReady) {
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)'
+    ).run();
+    notesTableReady = true;
+  }
+
+  // List every note (plus recent deletions, so other devices hear about them).
+  if (request.method === 'GET' && url.pathname === '/notes') {
+    const since = Date.now() - 60 * 86400000;
+    const { results } = await env.DB.prepare('SELECT data FROM notes WHERE deleted = 0 OR updated_at > ?').bind(since).all();
+    return reply(JSON.stringify({ notes: results.map(r => JSON.parse(r.data)) }), 200, json);
+  }
+
+  // Save one note. The newest version wins if two devices edit the same note.
+  const m = url.pathname.match(/^\/notes\/([A-Za-z0-9_-]{1,40})$/);
+  if (request.method === 'PUT' && m) {
+    const body = await request.text();
+    if (body.length > 1000000) return reply('Note is too big', 413);
+    let note;
+    try { note = JSON.parse(body); } catch (e) { return reply('Not a valid note', 400); }
+    if (!note || note.id !== m[1]) return reply('Note id doesn’t match', 400);
+    note.updatedAt = Number(note.updatedAt) || Date.now();
+    await env.DB.prepare(
+      `INSERT INTO notes (id, data, updated_at, deleted) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, deleted = excluded.deleted
+       WHERE excluded.updated_at >= notes.updated_at`
+    ).bind(note.id, JSON.stringify(note), note.updatedAt, note.deleted ? 1 : 0).run();
+    // Tidy up deletions older than 60 days.
+    await env.DB.prepare('DELETE FROM notes WHERE deleted = 1 AND updated_at < ?').bind(Date.now() - 60 * 86400000).run();
+    return reply(JSON.stringify({ ok: true }), 200, json);
+  }
+
+  return reply('Not found', 404);
 }
 
 // Compare two strings without leaking how many characters matched.

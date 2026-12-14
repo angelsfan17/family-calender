@@ -41,9 +41,13 @@
   </header>
   <div class="subbar">
     <div id="legend" class="legend"></div>
+    <div id="countdown-chip" class="countdown-chip"></div>
     <div id="status" class="status"></div>
   </div>
-  <main id="cal" class="cal"></main>
+  <div class="cal-wrap">
+    <main id="cal" class="cal"></main>
+    <div id="notes-layer" class="notes-layer"></div>
+  </div>
 </div>
 
 <!-- ===== Idle wallpaper ===== -->
@@ -56,8 +60,10 @@
       <div id="wp-clock" class="wp-clock"></div>
       <div id="wp-date" class="wp-date"></div>
       <div id="wp-weather" class="wp-weather"></div>
+      <div id="wp-countdown" class="wp-countdown"></div>
     </div>
     <div class="wp-right">
+      <div id="wp-notes" class="wp-notes"></div>
       <div id="wp-events" class="wp-events"></div>
     </div>
   </div>
@@ -119,6 +125,19 @@
         </label>
       </div>
       <label class="check"><input id="s-24h" type="checkbox"> 24-hour clock</label>
+    </section>
+
+    <section>
+      <h2>Countdowns</h2>
+      <p class="hint">The nearest one shows under the clock; the next two show on the wallpaper. Past dates hide automatically.</p>
+      <div id="s-countdowns"></div>
+      <button id="s-add-countdown" class="pill-btn">+ Add countdown</button>
+    </section>
+
+    <section>
+      <h2>Sticky notes</h2>
+      <p id="s-notes-status" class="hint"></p>
+      <p class="hint">On your phones, open your site address followed by <code>notes.html</code> (e.g. <code>https://yourname.github.io/family-calendar/notes.html</code>) to see and add notes.</p>
     </section>
 
     <section>
@@ -190,10 +209,13 @@
 
     <section>
       <h2>App</h2>
+      <label class="check"><input id="s-autoupdate" type="checkbox"> Update automatically when I upload a new version</label>
+      <p class="hint">Checks GitHub every 5 minutes and reloads when nobody’s using the screen.</p>
       <div class="row">
-        <button id="s-reload" class="pill-btn">Reload app</button>
+        <button id="s-check-update" class="pill-btn">Check for updates now</button>
+        <button id="s-reload" class="pill-btn">Reload app now</button>
       </div>
-      <p class="hint">Use “Reload app” after you upload a new version to GitHub.</p>
+      <p id="s-version" class="hint"></p>
     </section>
   </div>
 </div>
@@ -203,6 +225,7 @@
 
 <script src="js/ical.js"></script>
 <script src="js/demo.js"></script>
+<script src="js/notes.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

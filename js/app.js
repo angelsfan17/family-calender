@@ -50,7 +50,9 @@
     weatherLat: null,
     weatherLon: null,
     units: 'fahrenheit',
-    refreshMinutes: 10
+    refreshMinutes: 10,
+    countdowns: [{ title: 'Our wedding 💍', date: '' }],
+    autoUpdate: true
   };
 
   function loadSettings() {
@@ -205,15 +207,21 @@
     document.documentElement.style.setProperty('--scale', settings.scale);
     $$('.seg button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
     renderLegend();
+    renderCountdownChip();
     renderStatus();
     if (state.view === 'month') renderMonth(); else renderWeek();
+    renderNotes();
     if (state.mode === 'wallpaper') renderWallpaperInfo();
   }
 
   function renderLegend() {
     $('#legend').innerHTML = settings.people.map((p, i) =>
       `<button class="chip ${state.hidden.has(i) ? 'off' : ''}" data-person="${i}" style="--c:${esc(p.color)}">
-         <span class="dot"></span>${esc(p.name || 'Calendar ' + (i + 1))}</button>`).join('');
+         <span class="dot"></span>${esc(p.name || 'Calendar ' + (i + 1))}</button>`).join('') +
+      `<button class="chip note-chip" data-action="add-note">＋ Note</button>` +
+      (Notes.Store.list().length
+        ? `<button class="chip note-chip ${state.notesHidden ? 'off' : ''}" data-action="toggle-notes">📝 ${state.notesHidden ? 'Show' : 'Hide'} notes</button>`
+        : '');
   }
 
   function renderStatus() {
@@ -299,6 +307,119 @@
       html += '</div>';
     }
     $('#cal').innerHTML = html + '</div></div>';
+  }
+
+  /* ----- Countdowns ----- */
+
+  // Upcoming countdowns with whole days left (0 = today), nearest first.
+  function upcomingCountdowns() {
+    const today = startOfDay(new Date());
+    return (settings.countdowns || [])
+      .filter(c => /^\d{4}-\d{2}-\d{2}$/.test(c.date || ''))
+      .map(c => {
+        const [y, m, d] = c.date.split('-').map(Number);
+        return { title: c.title || 'Countdown', days: Math.round((new Date(y, m - 1, d) - today) / 86400000) };
+      })
+      .filter(c => c.days >= 0)
+      .sort((a, b) => a.days - b.days);
+  }
+  function countdownHTML(c) {
+    const t = esc(c.title);
+    if (c.days === 0) return `🎉 ${t} is today!`;
+    if (c.days === 1) return `${t} is tomorrow!`;
+    return `<b>${c.days}</b> days until ${t}`;
+  }
+  function renderCountdownChip() {
+    const next = upcomingCountdowns()[0];
+    $('#countdown-chip').innerHTML = next ? countdownHTML(next) : '';
+  }
+
+  /* ----- Sticky notes on the calendar ----- */
+
+  function renderNotes() {
+    const layer = $('#notes-layer');
+    layer.classList.toggle('hidden', !!state.notesHidden);
+    if (state.notesHidden) return;
+    const notes = Notes.Store.list();
+    const keep = new Set(notes.map(n => n.id));
+    layer.querySelectorAll('.sticky').forEach(el => { if (!keep.has(el.dataset.id)) el.remove(); });
+    for (const n of notes) {
+      let el = layer.querySelector(`.sticky[data-id="${n.id}"]`);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'sticky';
+        el.dataset.id = n.id;
+        el.innerHTML = '<canvas></canvas>';
+        layer.appendChild(el);
+        wireSticky(el);
+      }
+      el.style.background = n.color;
+      el.style.setProperty('--rot', Notes.tilt(n.id) + 'deg');
+      placeSticky(el, n.x, n.y);
+      if (el.dataset.ver !== String(n.updatedAt) || el.dataset.size !== String(el.clientWidth)) {
+        Notes.render(el.querySelector('canvas'), n, el.clientWidth);
+        el.dataset.ver = String(n.updatedAt);
+        el.dataset.size = String(el.clientWidth);
+      }
+    }
+  }
+
+  // Positions are fractions of the calendar area; keep notes fully on screen.
+  function placeSticky(el, x, y) {
+    const layer = $('#notes-layer');
+    const maxX = Math.max(0, 1 - el.offsetWidth / Math.max(1, layer.clientWidth));
+    const maxY = Math.max(0, 1 - el.offsetHeight / Math.max(1, layer.clientHeight));
+    el.style.left = (Math.min(maxX, Math.max(0, x || 0)) * 100) + '%';
+    el.style.top = (Math.min(maxY, Math.max(0, y || 0)) * 100) + '%';
+  }
+
+  // Drag to move; a tap (no real movement) opens the note.
+  function wireSticky(el) {
+    let start = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (Date.now() < state.swallowClickUntil || state.mode !== 'active') return;
+      const layer = $('#notes-layer').getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      start = { px: e.clientX, py: e.clientY, ox: box.left - layer.left, oy: box.top - layer.top, w: layer.width, h: layer.height, moved: false, id: e.pointerId };
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.px, dy = e.clientY - start.py;
+      if (!start.moved && Math.hypot(dx, dy) < 10) return;
+      if (!start.moved) { start.moved = true; el.classList.add('dragging'); }
+      placeSticky(el, (start.ox + dx) / start.w, (start.oy + dy) / start.h);
+    });
+    const end = (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const s = start; start = null;
+      el.classList.remove('dragging');
+      const note = Notes.Store.notes[el.dataset.id];
+      if (!note) return;
+      if (s.moved) {
+        const layer = $('#notes-layer').getBoundingClientRect(), box = el.getBoundingClientRect();
+        Notes.Store.put(Object.assign({}, note, { x: (box.left - layer.left) / layer.width, y: (box.top - layer.top) / layer.height }));
+      } else if (e.type === 'pointerup') {
+        openNote(note, false);
+      }
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  function openNote(note, isNew) {
+    Notes.Editor.open(note, {
+      isNew,
+      onSave: (n) => Notes.Store.put(n),
+      onDelete: (n) => Notes.Store.remove(n.id)
+    });
+  }
+
+  function addNote() {
+    state.notesHidden = false;
+    const n = Notes.Store.newNote(0.3 + Math.random() * 0.25, 0.15 + Math.random() * 0.3);
+    openNote(n, true);
   }
 
   function openEvent(e) {
@@ -430,11 +551,21 @@
   }
   function stopSlideshow() { clearInterval(state.photoTimer); state.photoTimer = null; }
 
+  function renderWallpaperNotes() {
+    const box = $('#wp-notes');
+    const recent = Notes.Store.list().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
+    box.innerHTML = recent.map(n => `<div class="wp-note" style="background:${esc(n.color)};--rot:${Notes.tilt(n.id)}deg"><canvas></canvas></div>`).join('');
+    const size = box.querySelector('.wp-note') ? box.querySelector('.wp-note').clientWidth : 0;
+    box.querySelectorAll('canvas').forEach((c, i) => Notes.render(c, recent[i], size));
+  }
+
   function renderWallpaperInfo() {
+    renderWallpaperNotes();
     const now = new Date();
     $('#wp-clock').innerHTML = clockHTML(now);
     $('#wp-date').textContent = fmtLongDate(now);
     $('#wp-weather').innerHTML = weatherText(true);
+    $('#wp-countdown').innerHTML = upcomingCountdowns().slice(0, 2).map(c => `<div>${countdownHTML(c)}</div>`).join('');
 
     const today = startOfDay(now);
     const upcoming = eventsBetween(today, addDays(today, 8))
@@ -640,7 +771,20 @@
     $('#s-motion-night').checked = draft.motionAtNight;
     $('#s-city').value = draft.weatherPlace;
     $('#s-units').value = draft.units;
+    $('#s-autoupdate').checked = draft.autoUpdate;
+    $('#s-version').textContent = Updater.describe();
+    $('#s-notes-status').textContent = Notes.Store.describe();
     renderPeopleEditor();
+    renderCountdownEditor();
+  }
+
+  function renderCountdownEditor() {
+    $('#s-countdowns').innerHTML = (draft.countdowns || []).map((c, i) => `
+      <div class="cd-row">
+        <input type="text" class="cd-title" value="${esc(c.title)}" placeholder="What’s happening? e.g. Beach trip 🏖️">
+        <input type="date" class="cd-date" value="${esc(c.date)}">
+        <button class="rm" data-rm-cd="${i}" aria-label="Remove">✕</button>
+      </div>`).join('');
   }
 
   function renderPeopleEditor() {
@@ -676,10 +820,16 @@
     draft.motionSensitivity = $('#s-motion-sens').value;
     draft.motionAtNight = $('#s-motion-night').checked;
     draft.units = $('#s-units').value;
+    draft.autoUpdate = $('#s-autoupdate').checked;
+    draft.countdowns = $$('#s-countdowns .cd-row').map(row => ({
+      title: row.querySelector('.cd-title').value.trim(),
+      date: row.querySelector('.cd-date').value
+    }));
   }
 
   async function saveSettingsScreen() {
     readSettingsForm();
+    draft.countdowns = draft.countdowns.filter(c => c.title || c.date); // drop empty rows
     const cityTyped = $('#s-city').value.trim();
     if (cityTyped && cityTyped !== draft.weatherPlace) await findCity(); // user typed but didn't press Find
     if (!cityTyped) { draft.weatherPlace = ''; draft.weatherLat = null; draft.weatherLon = null; }
@@ -763,6 +913,78 @@
     flashTimer = setTimeout(updateMeter, 1200);
   }
 
+  /* ================= 7b. Auto-update ================= */
+  /*
+   * Every 5 minutes, download the app's files fresh from GitHub and compare them with what was
+   * there when the app started. If anything changed (code or photos list), wait until nobody is
+   * using the screen, then reload. Before reloading, refresh the browser's saved copies so the
+   * reload really gets the new version.
+   */
+  const RELOAD_GUARD_KEY = 'wallcal.lastAutoReload';
+  const RESUME_KEY = 'wallcal.resumeMode';
+  const Updater = {
+    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/notes.js', 'photos/photos.json'],
+    base: null,
+    pending: false,
+    lastCheck: null,
+    applying: false,
+
+    async fingerprint() {
+      const texts = await Promise.all(this.files().map(async f => {
+        const r = await fetch(f, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`${f}: ${r.status}`);
+        return r.text();
+      }));
+      // Small, fast text hash (FNV-1a): same files → same number.
+      let h = 2166136261;
+      const all = texts.join('\u0000');
+      for (let i = 0; i < all.length; i++) { h ^= all.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return (h >>> 0).toString(16).padStart(8, '0');
+    },
+
+    async start() {
+      try { this.base = await this.fingerprint(); this.lastCheck = new Date(); } catch (e) { /* offline: try later */ }
+      setInterval(() => this.check(), 5 * 60000);
+    },
+
+    async check(manual = false) {
+      if ((!settings.autoUpdate && !manual) || this.pending) return this.pending;
+      try {
+        const now = await this.fingerprint();
+        this.lastCheck = new Date();
+        if (this.base == null) this.base = now;
+        else if (now !== this.base) { this.pending = true; if (!manual) this.maybeApply(); }
+      } catch (e) {
+        if (manual) throw e; // offline or GitHub hiccup: automatic checks just try again later
+      }
+      return this.pending;
+    },
+
+    // Only reload when nobody's using it, and never more than once every 10 minutes.
+    async maybeApply(now = false) {
+      if (!this.pending || this.applying) return;
+      if (!now) {
+        if (!settings.autoUpdate) return;
+        const settingsOpen = !$('#settings').classList.contains('hidden');
+        const quiet = state.mode !== 'active' || Date.now() - state.lastInteraction > 60000;
+        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen()) return;
+        const last = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
+        if (Date.now() - last < 10 * 60000) return;
+      }
+      this.applying = true;
+      sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
+      await Promise.all(this.files().map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
+      sessionStorage.setItem(RESUME_KEY, state.preview ? 'active' : state.mode);
+      location.reload();
+    },
+
+    describe() {
+      if (this.base == null) return 'Version: not checked yet';
+      const when = this.lastCheck ? ` · last checked ${fmtTime(this.lastCheck)}` : '';
+      return `Version ${this.base}${when}${this.pending ? ' · update waiting to install' : ''}`;
+    }
+  };
+
   /* ================= 8. Start-up & wiring ================= */
 
   let refreshTimer = null;
@@ -785,6 +1007,7 @@
       render();
     }
     if (now.getSeconds() % 5 === 0) evaluateMode();
+    if (Updater.pending && now.getSeconds() % 15 === 0) Updater.maybeApply();
     if (now.getSeconds() === 0 && state.mode === 'wallpaper') renderWallpaperInfo();
   }
 
@@ -802,6 +1025,9 @@
     $('#settings-btn').onclick = openSettings;
 
     $('#legend').onclick = (e) => {
+      const act = e.target.closest('[data-action]');
+      if (act && act.dataset.action === 'add-note') { addNote(); return; }
+      if (act && act.dataset.action === 'toggle-notes') { state.notesHidden = !state.notesHidden; renderLegend(); renderNotes(); return; }
       const chip = e.target.closest('[data-person]');
       if (!chip) return;
       const i = Number(chip.dataset.person);
@@ -847,29 +1073,70 @@
       draft.people.splice(Number(rm.dataset.rm), 1);
       renderPeopleEditor();
     };
+    $('#s-add-countdown').onclick = () => {
+      readSettingsForm();
+      draft.countdowns.push({ title: '', date: '' });
+      renderCountdownEditor();
+    };
+    $('#s-countdowns').onclick = (e) => {
+      const rm = e.target.closest('[data-rm-cd]');
+      if (!rm) return;
+      readSettingsForm();
+      draft.countdowns.splice(Number(rm.dataset.rmCd), 1);
+      renderCountdownEditor();
+    };
     $('#s-motion').onchange = () => { readSettingsForm(); Motion.error = ''; updateMotionForMode(); };
     $('#s-motion-sens').onchange = () => { readSettingsForm(); updateMeter(); };
     $('#s-preview-wp').onclick = () => { closeSettings(); setTimeout(() => { state.preview = 'wallpaper'; evaluateMode(); }, 50); };
     $('#s-preview-night').onclick = () => { closeSettings(); setTimeout(() => { state.preview = 'night'; evaluateMode(); }, 50); };
     $('#s-reload').onclick = () => location.reload();
+    $('#s-check-update').onclick = async () => {
+      const out = $('#s-version');
+      out.textContent = 'Checking…';
+      try {
+        if (await Updater.check(true)) {
+          out.textContent = 'New version found: installing…';
+          await Updater.maybeApply(true);
+        } else {
+          out.textContent = `You’re up to date. ${Updater.describe()}`;
+        }
+      } catch (e) {
+        out.textContent = 'Couldn’t check right now (no internet?).';
+      }
+    };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); }
+      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); }
     });
   }
 
   async function init() {
+    Notes.Store.init(() => settings);
+    Notes.Store.onChange(() => {
+      renderLegend();
+      renderNotes();
+      if (state.mode === 'wallpaper') renderWallpaperNotes();
+      if (!$('#settings').classList.contains('hidden')) $('#s-notes-status').textContent = Notes.Store.describe();
+    });
+    window.addEventListener('resize', () => { if (state.mode === 'active') renderNotes(); });
+    // After an automatic update, go straight back to the wallpaper if that's what was showing.
+    const resume = sessionStorage.getItem(RESUME_KEY);
+    sessionStorage.removeItem(RESUME_KEY);
+    if (resume === 'wallpaper' || resume === 'night') state.lastInteraction = 0;
     wire();
     render();
     tick();
     setInterval(tick, 1000);
     await loadPhotos();
     syncCalendars();
+    Notes.Store.sync();
+    setInterval(() => Notes.Store.sync(), 30000);
     updateWeather();
     setInterval(updateWeather, 30 * 60000);
     restartRefreshTimer();
     requestWakeLock();
     updateMotionForMode();
+    Updater.start();
   }
 
   init();

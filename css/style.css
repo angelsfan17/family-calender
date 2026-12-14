@@ -70,7 +70,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .seg button.on { background: var(--accent); color: #fff; }
 
 .subbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.6rem; }
-.legend { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+.legend { display: flex; gap: 0.6rem; flex: none; }
 .chip {
   display: inline-flex; align-items: center; gap: 0.5rem; height: 2.4rem; padding: 0 1rem;
   border-radius: 1.2rem; background: var(--panel); border: 0; font-weight: 600; font-size: 1.05rem;
@@ -78,10 +78,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chip .dot { width: 0.9rem; height: 0.9rem; border-radius: 50%; background: var(--c); }
 .chip.off { opacity: 0.4; }
 .chip.off .dot { background: transparent; border: 2px solid var(--c); }
-.status { color: var(--muted); font-size: 0.95rem; text-align: right; }
+.countdown-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 0.35rem; height: 2.4rem; padding: 0 1.1rem;
+  border-radius: 1.2rem; background: color-mix(in srgb, #f5b301 24%, var(--panel));
+  font-weight: 600; font-size: 1.05rem; white-space: nowrap;
+}
+.countdown-chip:empty { display: none; }
+.countdown-chip b { font-size: 1.25em; }
+.status { color: var(--muted); font-size: 0.95rem; text-align: right; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status.warn { color: #d9480f; font-weight: 600; }
 
-.cal { flex: 1; min-height: 0; }
+.cal-wrap { flex: 1; min-height: 0; position: relative; }
+.cal { height: 100%; }
 
 /* ============ Week view ============ */
 .week { height: 100%; display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.5rem; }
@@ -146,6 +154,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .wp-clock .ampm { font-size: 0.3em; font-weight: 400; margin-left: 0.15em; }
 .wp-date { font-size: 2.2rem; font-weight: 500; margin-top: 0.6rem; }
 .wp-weather { font-size: 1.8rem; margin-top: 0.6rem; opacity: 0.95; }
+.wp-countdown { margin-top: 1.2rem; display: flex; flex-direction: column; gap: 0.3rem; }
+.wp-countdown div { font-size: 1.7rem; font-weight: 500; }
+.wp-countdown b { font-size: 1.45em; font-weight: 700; }
 .wp-events { min-width: 22rem; max-width: 34rem; display: flex; flex-direction: column; gap: 0.6rem; }
 .wp-up-title { font-size: 1.1rem; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.8; font-weight: 600; }
 .wp-ev { display: flex; gap: 0.8rem; align-items: center; background: rgba(0,0,0,0.28); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); padding: 0.7rem 1rem; border-radius: 0.9rem; }
@@ -182,7 +193,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .settings-body h2 { margin: 0 0 0.6rem; font-size: 1.3rem; }
 .settings-body label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 600; margin: 0.6rem 0; }
 .settings-body label.check { flex-direction: row; align-items: center; gap: 0.7rem; }
-.settings-body input[type=text], .settings-body input[type=url], .settings-body input[type=password], .settings-body input[type=time], .settings-body select {
+.settings-body input[type=text], .settings-body input[type=url], .settings-body input[type=password], .settings-body input[type=time], .settings-body input[type=date], .settings-body select {
   font: inherit; font-weight: 400; font-size: 1.05rem; height: 2.8rem; padding: 0 0.8rem;
   border: 1px solid var(--line); border-radius: 0.6rem; background: var(--bg); color: var(--text); width: 100%;
   -webkit-user-select: text; user-select: text;
@@ -197,8 +208,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .person { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 0.7rem; align-items: center; }
 .person .slot { font-weight: 700; color: var(--muted); width: 1.6rem; text-align: center; }
 .person input[type=color] { width: 3rem; height: 2.8rem; border: 0; padding: 0; background: none; }
-.person .rm { height: 2.6rem; width: 2.6rem; border-radius: 1.3rem; border: 0; background: var(--bg); }
+.rm { height: 2.6rem; width: 2.6rem; border-radius: 1.3rem; border: 0; background: var(--bg); }
 .person label.check { margin: 0; font-weight: 500; }
+.cd-row { display: grid; grid-template-columns: 1fr 13rem auto; gap: 0.7rem; align-items: center; margin: 0.5rem 0; }
 .meter-row { display: flex; align-items: center; gap: 1rem; margin-top: 0.6rem; }
 .meter { position: relative; flex: 1; max-width: 22rem; height: 1rem; background: var(--bg); border-radius: 0.5rem; overflow: hidden; }
 .meter-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
@@ -219,3 +231,69 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .ev .ev-title { font-size: 1rem; }
   .wp-content { flex-direction: column; align-items: flex-start; }
 }
+
+/* ============ Sticky notes ============ */
+.chip.note-chip { color: var(--text); }
+.notes-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.sticky {
+  position: absolute; width: 10rem; height: 10rem; pointer-events: auto;
+  transform: rotate(var(--rot, 0deg));
+  box-shadow: 0 6px 14px rgba(0,0,0,0.18), 0 1px 2px rgba(0,0,0,0.12);
+  border-radius: 0.2rem 0.2rem 0.6rem 0.2rem;
+  touch-action: none; cursor: grab; transition: box-shadow 0.15s, transform 0.15s;
+}
+.sticky::before { /* a strip of "tape" */
+  content: ''; position: absolute; left: 50%; top: -0.55rem; width: 3.6rem; height: 1.1rem; margin-left: -1.8rem;
+  background: rgba(255,255,255,0.55); box-shadow: 0 1px 2px rgba(0,0,0,0.1); transform: rotate(-2deg);
+}
+.sticky canvas { display: block; width: 100%; height: 100%; }
+.sticky.dragging { transform: rotate(0deg) scale(1.06); box-shadow: 0 14px 28px rgba(0,0,0,0.28); cursor: grabbing; z-index: 2; }
+
+.note-editor { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; }
+.ne-card { background: var(--panel, #fff); color: var(--text, #1c1c1e); border-radius: 1.4rem; padding: 1rem; display: flex; flex-direction: column; gap: 0.8rem; align-items: center; max-width: 96vw; }
+.ne-tools { display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; align-items: center; justify-content: center; }
+.ne-swatches { display: flex; gap: 0.45rem; }
+.ne-sw, .ne-ink { width: 2.4rem; height: 2.4rem; border-radius: 50%; border: 3px solid transparent; padding: 0; }
+.ne-ink { background: var(--ink); }
+.ne-sw.on, .ne-ink.on { border-color: var(--accent, #2f6fec); box-shadow: 0 0 0 2px var(--panel, #fff) inset; }
+.ne-btns { display: flex; gap: 0.5rem; }
+.ne-paper { border-radius: 0.3rem; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.12); }
+.ne-paper canvas { display: block; touch-action: none; }
+.ne-text {
+  font: inherit; font-size: 1.1rem; width: 100%; height: 2.8rem; padding: 0 0.9rem;
+  border: 1px solid var(--line, #ddd); border-radius: 0.6rem; background: var(--bg, #f5f5f5); color: inherit;
+  -webkit-user-select: text; user-select: text;
+}
+.ne-actions { display: flex; gap: 0.6rem; width: 100%; align-items: center; }
+.ne-spacer { flex: 1; }
+.pill-btn.danger { color: #dc2626; }
+
+.wp-notes { display: flex; gap: 1.2rem; justify-content: flex-end; margin-bottom: 1.4rem; }
+.wp-notes:empty { display: none; }
+.wp-note { width: 8.5rem; height: 8.5rem; transform: rotate(var(--rot, 0deg)); box-shadow: 0 8px 20px rgba(0,0,0,0.35); border-radius: 0.2rem; text-shadow: none; }
+.wp-note canvas { display: block; width: 100%; height: 100%; }
+
+/* ============ Phone notes page (notes.html) ============ */
+body.notes-page { overflow-y: auto; -webkit-overflow-scrolling: touch; font-size: 16px; padding: max(1rem, env(safe-area-inset-top)) 1rem 7rem; }
+.np-head { display: flex; align-items: center; justify-content: space-between; }
+.np-head h1 { font-size: 1.6rem; margin: 0.2rem 0; }
+.np-head .icon-btn { font-size: 1.4rem; min-width: 2.8rem; height: 2.8rem; }
+.np-status { color: var(--muted); font-size: 0.95rem; margin: 0.3rem 0 0.8rem; }
+.np-status:empty { display: none; }
+.np-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 1.4rem; padding-top: 0.8rem; }
+.np-note { aspect-ratio: 1; border: 0; padding: 0; border-radius: 0.2rem; transform: rotate(var(--rot, 0deg)); box-shadow: 0 6px 14px rgba(0,0,0,0.15); }
+.np-note canvas { display: block; width: 100%; height: 100%; }
+.np-empty { color: var(--muted); text-align: center; margin-top: 3rem; }
+.np-fab {
+  position: fixed; right: 1.4rem; bottom: max(1.4rem, env(safe-area-inset-bottom)); width: 4rem; height: 4rem; border-radius: 50%;
+  border: 0; background: var(--accent); color: #fff; font-size: 2rem; box-shadow: 0 6px 16px rgba(0,0,0,0.25);
+}
+.np-setup { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.np-setup-card { background: var(--panel); border-radius: 1.2rem; padding: 1.4rem; width: min(30rem, 100%); }
+.np-setup-card h2 { margin: 0 0 0.5rem; font-size: 1.3rem; }
+.np-setup-card .hint { color: var(--muted); font-size: 0.95rem; }
+.np-setup-card label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 600; margin: 0.8rem 0; }
+.np-setup-card input { font: inherit; font-weight: 400; height: 2.8rem; padding: 0 0.8rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--bg); -webkit-user-select: text; user-select: text; }
+.np-setup-card .row { display: flex; gap: 0.7rem; justify-content: flex-end; }
+body.notes-page .ne-card .pill-btn { font-size: 0.95rem; height: 2.6rem; padding: 0 1rem; }
+body.notes-page .ne-sw, body.notes-page .ne-ink { width: 2rem; height: 2rem; }

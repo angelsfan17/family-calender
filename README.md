@@ -127,6 +127,7 @@ Keep both links handy (a note on your computer is fine for now). You'll paste th
 - **Accessibility → Display & Text Size → Auto-Brightness → On**. It dims the screen in a dark room, which helps at night.
 - **Accessibility → Guided Access → On** (set a passcode, and set **Display Auto-Lock** to **Never**). Then open the calendar and **triple-click** the top (or Home) button → **Start**. This locks the iPad to the calendar so nobody swipes out of it. Triple-click again and enter the passcode to exit.
 - **Focus → Do Not Disturb**: turn it on (or schedule it) so notifications don't pop up over the calendar.
+- **The status bar** (time, battery and camera dot at the very top) can't be hidden by a web app. See "The status bar at the top" below.
 - **Battery**: keep it plugged in. If you have **Battery → Charging** options (like an 80% limit or Optimized Charging), turn them on to protect the battery.
 
 ---
@@ -141,6 +142,28 @@ Keep both links handy (a note on your computer is fine for now). You'll paste th
 - Between **10pm and 6am** it switches to a **near-black night clock**. A tap wakes it for a minute.
 - Calendars refresh every 10 minutes. The line under the clock shows the last update or any problem.
 
+### Sticky notes 📝
+- Tap **＋ Note** (under the clock). Draw with the Apple Pencil (or a finger), or type in the box underneath. Pick a paper color and pen color, then tap **Done**. **Undo** removes the last stroke.
+- **Drag** a note anywhere on the calendar. **Tap** it to edit, or to delete it (tap **Delete** twice).
+- **📝 Hide notes** clears them out of the way. Tap it again to bring them back.
+- The newest notes also show on the wallpaper.
+- Once you've used the Pencil, the drawing screen ignores your palm resting on the glass.
+
+**On your phones:** open your site address with `notes.html` on the end, e.g. `https://yourname.github.io/family-calendar/notes.html`, and enter the same proxy address and access key. Add it to the Home Screen (Share → Add to Home Screen) for quick access. Notes you add there appear on the wall within about 30 seconds, and the other way round.
+
+#### One-time setup: the notes database (free)
+Notes sync through your Worker into a free Cloudflare **D1** database. Until it's set up, notes still work but stay on the iPad.
+1. In Cloudflare, open **Storage & Databases → D1 SQL Database → Create**. Name it `wall-calendar-notes` and click **Create**.
+2. Open **Workers & Pages → wall-calendar → Settings → Bindings → Add → D1 database**.
+3. **Variable name:** `DB` (exactly that). **Database:** `wall-calendar-notes`. Save, then click **Deploy**.
+4. Make sure the Worker has the newest code: **Edit code**, paste in the latest [`worker/worker.js`](worker/worker.js), then **Deploy**.
+5. On the iPad: **⚙︎ → Sticky notes** should say "Notes sync with your phones ✅".
+
+The Worker creates the notes table by itself, so there's no database code to write.
+
+### Countdowns 💍
+In **⚙︎ → Countdowns**, give each one a name (emoji welcome) and a date. "Our wedding 💍" is already there, waiting for a date. The nearest countdown shows under the clock ("**142** days until Our wedding 💍"), and the next two show on the wallpaper. On the day it says "🎉 … is today!". Past dates disappear by themselves.
+
 ### Motion wake (optional)
 In **⚙︎ → Motion wake**, turn it on. The iPad will ask for camera permission: tap **Allow**. Wave your hand: the meter should jump past the red line and show "👋 Motion detected!". Adjust **Sensitivity** if it triggers too easily (or not enough).
 
@@ -154,8 +177,20 @@ A web app can't change the iPad's real screen brightness, so night mode shows bl
 
 ---
 
+## The status bar at the top
+iPadOS always shows its status bar over Home Screen web apps, and websites aren't allowed to hide it. What helps:
+- **Light theme:** the status bar text is white, so on the light background it nearly disappears.
+- **The green camera dot** is an iPadOS privacy light that appears whenever the camera is in use, so it shows while **motion wake** is on. It can't be hidden; turn motion wake off if it bothers you.
+- **Fully hiding it** needs a "kiosk" browser app from the App Store instead of the Home Screen icon. Search the App Store for "kiosk browser", open your site address in one, and check its settings for a "hide status bar" option.
+
 ## Updating the app later
-Edit or upload files in your GitHub repo, wait a minute or two, then on the iPad tap **⚙︎ → Reload app**.
+Upload the changed files to GitHub. To replace a file inside a folder (like `js/app.js`), click into that folder first, then **Add file → Upload files**, then **Commit changes**.
+
+**The iPad updates itself.** Every 5 minutes it checks GitHub for changes. When it finds one, it waits until nobody's using the screen (wallpaper, night mode, or a minute without touches), then reloads. If it was showing the wallpaper, it goes straight back to it. Uploading new wallpaper photos (and updating `photos.json`) counts as an update too.
+
+Want it right away? Tap **⚙︎ → Check for updates now**. You can turn automatic updates off in **⚙︎ → App**.
+
+> If motion wake is on, iOS may ask for camera permission again after an update reloads the app. Tap **Allow** once and it carries on.
 
 ## Troubleshooting
 
@@ -183,8 +218,10 @@ Edit or upload files in your GitHub repo, wait a minute or two, then on the iPad
 | `js/app.js` | The app: views, wallpaper, night mode, motion, settings |
 | `js/ical.js` | Reads calendar (.ics) files, including repeating events |
 | `js/demo.js` | Sample events shown before you connect calendars |
+| `js/notes.js` | Sticky notes: drawing, the note editor, syncing |
+| `notes.html`, `js/notes-page.js` | The phone page for sticky notes |
 | `photos/` | Wallpaper photos + `photos.json` list |
-| `worker/worker.js` | Code you paste into Cloudflare (no secrets in it) |
+| `worker/worker.js` | Code you paste into Cloudflare: calendars and notes (no secrets in it) |
 | `manifest.webmanifest`, `icons/` | Home Screen icon and full-screen settings |
 
 Settings and the last-downloaded calendars are saved on the iPad only (in the browser's storage), so the calendar still shows if the internet drops for a while.
