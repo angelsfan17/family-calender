@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Family Events</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Events">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="notes-page">
+  <header class="np-head">
+    <nav class="np-tabs"><a href="notes.html">📝 Notes</a><a href="chores.html">✅ Chores</a><a href="photos.html">📸 Photos</a><a href="events.html" class="on">📅 Events</a></nav>
+    <button id="np-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
+  </header>
+  <p id="np-status" class="np-status"></p>
+  <div id="np-upcoming" class="np-upcoming"></div>
+  <button id="np-add" class="np-fab" aria-label="New event">＋</button>
+
+  <div id="np-setup" class="np-setup hidden">
+    <div class="np-setup-card">
+      <h2>Connect to your wall calendar</h2>
+      <p class="hint">Use the same proxy address and access key as on the iPad. They’re saved on this phone only.</p>
+      <label>Proxy address <input id="np-proxy" type="url" placeholder="https://wall-calendar.yourname.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Access key <input id="np-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="row">
+        <button id="np-cancel" class="pill-btn">Cancel</button>
+        <button id="np-save" class="pill-btn primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/sync.js"></script>
+  <script src="js/chores.js"></script>
+  <script src="js/events.js"></script>
+  <script src="js/events-page.js"></script>
+</body>
+</html>

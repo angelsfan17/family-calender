@@ -25,6 +25,9 @@
  *                    GET /chores, PUT /chores/<id>                  (chores, people, check-offs)
  *                    GET /photos, PUT /photos/<id>                  (list of photos from your phones)
  *                    GET /photo-data/<id>, PUT /photo-data/<id>     (the pictures themselves)
+ *                    GET /calendars, PUT /calendars/<id>            (calendar links added in the app)
+ *                    GET /cal/link/<id>                             (fetch one of those calendars)
+ *                    GET /events, PUT /events/<id>                  (events added on the wall or a phone)
  */
 
 export default {
@@ -45,7 +48,7 @@ export default {
     // Browsers send this "may I?" check before the real request.
     if (request.method === 'OPTIONS') return reply(null, 204);
     const url = new URL(request.url);
-    const storeMatch = url.pathname.match(/^\/(notes|chores|photos)(\/|$)/);
+    const storeMatch = url.pathname.match(/^\/(notes|chores|photos|calendars|events)(\/|$)/);
     const store = storeMatch && storeMatch[1];
     const photoMatch = url.pathname.match(/^\/photo-data\/([A-Za-z0-9_-]{1,60})$/);
     if (request.method !== 'GET' && !((store || photoMatch) && request.method === 'PUT')) return reply('Method not allowed', 405);
@@ -62,6 +65,19 @@ export default {
     if (store) return handleStore(store, request, env, url, reply);
     if (photoMatch) return handlePhotoData(photoMatch[1], request, env, reply);
 
+    // A calendar link that was added in the app (stored in the database, never in the code).
+    const lm = url.pathname.match(/^\/cal\/link\/([A-Za-z0-9_-]{1,60})$/);
+    if (lm) {
+      if (!env.DB) return reply('The database (DB) is not set up', 501);
+      let row = null;
+      try { row = await env.DB.prepare('SELECT data FROM calendars WHERE id = ? AND deleted = 0').bind(lm[1]).first(); }
+      catch (e) { /* table not created yet */ }
+      if (!row) return reply('No added calendar with that id', 404);
+      const links = String(JSON.parse(row.data).link || '').split(/[\s,]+/).map(cleanLink).filter(Boolean);
+      if (!links.length) return reply('That calendar has no link', 404);
+      return serveCalendars(links, reply);
+    }
+
     const m = url.pathname.match(/^\/cal\/(\d{1,2})$/);
     if (!m) return reply('Not found', 404);
     const secret = env[`CAL_${m[1]}`];
@@ -70,21 +86,25 @@ export default {
     // One or more links, separated by commas, spaces or new lines.
     const links = secret.split(/[\s,]+/).map(cleanLink).filter(Boolean);
     if (!links.length) return reply(`CAL_${m[1]} is empty`, 404);
-
-    const results = await Promise.all(links.map(fetchCalendar));
-    const good = results.filter(r => r.ok);
-    const errors = results.map((r, i) => (r.ok ? null : `link ${i + 1}: ${r.error}`)).filter(Boolean);
-
-    if (!good.length) return reply(`Calendar returned ${results[0].status || 'an error'} (${errors.join('; ')})`, 502);
-
-    const headers = {
-      'Content-Type': 'text/calendar; charset=utf-8',
-      'X-Cal-Links': `${good.length}/${links.length}`
-    };
-    if (errors.length) headers['X-Cal-Errors'] = errors.join('; ');
-    return reply(combine(good.map(r => r.text)), 200, headers);
+    return serveCalendars(links, reply);
   }
 };
+
+// Fetch one or more calendar links and send them back as one calendar.
+async function serveCalendars(links, reply) {
+  const results = await Promise.all(links.map(fetchCalendar));
+  const good = results.filter(r => r.ok);
+  const errors = results.map((r, i) => (r.ok ? null : `link ${i + 1}: ${r.error}`)).filter(Boolean);
+
+  if (!good.length) return reply(`Calendar returned ${results[0].status || 'an error'} (${errors.join('; ')})`, 502);
+
+  const headers = {
+    'Content-Type': 'text/calendar; charset=utf-8',
+    'X-Cal-Links': `${good.length}/${links.length}`
+  };
+  if (errors.length) headers['X-Cal-Errors'] = errors.join('; ');
+  return reply(combine(good.map(r => r.text)), 200, headers);
+}
 
 // Tidy up common paste mistakes: quotes, <brackets>, webcal://, a missing https://
 function cleanLink(raw) {
@@ -132,7 +152,7 @@ function combine(texts) {
 
 const tablesReady = new Set();
 
-// table is always 'notes', 'chores' or 'photos' (checked by the caller), never user text.
+// table is always one of the fixed names checked by the caller, never user text.
 async function handleStore(table, request, env, url, reply) {
   const json = { 'Content-Type': 'application/json; charset=utf-8' };
   if (!env.DB) return reply(JSON.stringify({ error: 'The database (DB) is not set up' }), 501, json);

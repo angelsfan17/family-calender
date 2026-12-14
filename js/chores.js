@@ -348,5 +348,5 @@
     host.onChange();
   });
 
-  root.Chores = { Store, configure, seedPeopleIfEmpty, renderBoard, wireBoard, leftToday, today, isModalOpen, Manager };
+  root.Chores = { Store, configure, people, seedPeopleIfEmpty, renderBoard, wireBoard, leftToday, today, isModalOpen, Manager };
 })(window);

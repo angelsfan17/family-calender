@@ -24,6 +24,8 @@
   const SETTINGS_KEY = 'wallcal.settings.v1';
   const CACHE_KEY = 'wallcal.cache.v1';
   const DEFAULT_COLORS = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444'];
+  // Calendar links added in the app (kept privately in your Cloudflare database, synced like notes).
+  const AddedCals = window.makeSyncStore({ key: 'wallcal.calendars.v1', path: '/calendars', label: 'Added calendars' });
 
   const DEFAULTS = {
     proxyUrl: '',
@@ -128,14 +130,28 @@
     catch (e) { console.warn('Calendar cache too big to save offline copy', e); }
   }
 
-  async function fetchCalendar(slot) {
+  // Every calendar shown: the CAL_1, CAL_2… secrets in Cloudflare, then the ones added in the app.
+  function calendars(s = settings) {
+    const list = s.people.map((p, i) => ({ key: 's' + (i + 1), slot: i + 1, name: p.name || `Calendar ${i + 1}`, color: p.color }));
+    AddedCals.all().filter(c => c.type === 'calendar').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+      .forEach(c => list.push({ key: 'l' + c.id, linkId: c.id, name: c.name || 'Calendar', color: c.color || '#9a6fd1' }));
+    return list;
+  }
+
+  async function fetchCalendar(cal) {
+    const slot = cal.slot;
     let base = settings.proxyUrl.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(base)) base = 'https://' + base; // "wall-calendar.x.workers.dev" works too
-    const res = await fetch(`${base}/cal/${slot}`, {
+    const res = await fetch(cal.linkId ? `${base}/cal/link/${cal.linkId}` : `${base}/cal/${slot}`, {
       headers: { Authorization: `Bearer ${settings.accessKey.trim()}` },
       cache: 'no-store'
     });
     if (res.status === 401) throw new Error('wrong access key');
+    if (res.status === 501 && cal.linkId) throw new Error('the database (DB) isn’t set up in Cloudflare');
+    if (res.status === 404 && cal.linkId) {
+      const msg = (await res.text().catch(() => '')).trim();
+      throw new Error(/No added calendar/.test(msg) ? 'not saved to the Worker yet (it will retry)' : 'the Worker needs the newest code');
+    }
     if (res.status === 404) {
       const msg = (await res.text().catch(() => '')).trim();
       if (/^No CAL_/i.test(msg)) throw new Error(`the Worker has no secret named exactly CAL_${slot}`);
@@ -147,8 +163,9 @@
       if (detail && /link 2:/.test(detail[1])) throw new Error(`every link failed (${detail[1]})`);
       const reason = detail ? detail[1].replace(/^link 1: /, '') : msg;
       const g = /Google returned (\d+)/.exec(reason) || /returned (\d+)/.exec(msg);
+      if (g && cal.linkId) throw new Error(`the calendar’s website rejected the link (${g[1]}): copy it again`);
       if (g) throw new Error(`Google rejected the link (${g[1]}): copy the “Secret address in iCal format” again`);
-      if (reason) throw new Error(`the link in Cloudflare is wrong: ${reason}`);
+      if (reason) throw new Error(cal.linkId ? `the link is wrong: ${reason}` : `the link in Cloudflare is wrong: ${reason}`);
       throw new Error('the Worker couldn’t reach Google');
     }
     if (!res.ok) throw new Error(`error ${res.status}`);
@@ -161,26 +178,32 @@
   async function syncCalendars() {
     if (!settings.proxyUrl.trim()) {
       state.demo = true;
-      state.templates = settings.people.map((p, i) => DemoCalendars[i] ? ICal.parse(DemoCalendars[i]()) : []);
+      state.templates = {};
+      settings.people.forEach((p, i) => { if (DemoCalendars[i]) state.templates['s' + (i + 1)] = ICal.parse(DemoCalendars[i]()); });
       state.syncErrors = [];
       state.lastSync = new Date();
       render();
       return;
     }
     state.demo = false;
-    const cache = loadCache();
+    const old = loadCache();
+    const cache = {};
     const errors = [];
-    await Promise.all(settings.people.map(async (p, i) => {
+    const cals = calendars();
+    await Promise.all(cals.map(async (c) => {
+      const prev = old[c.key] || (c.slot ? old[c.slot - 1] : null); // older versions saved by position
+      if (prev) cache[c.key] = prev;
       try {
-        const r = await fetchCalendar(i + 1);
-        cache[i] = { text: r.text, at: Date.now() };
-        if (r.warning) errors.push(`${p.name || 'Calendar ' + (i + 1)}: ${r.warning}`);
+        const r = await fetchCalendar(c);
+        cache[c.key] = { text: r.text, at: Date.now() };
+        if (r.warning) errors.push(`${c.name}: ${r.warning}`);
       } catch (e) {
-        errors.push(`${p.name || 'Calendar ' + (i + 1)}: ${e.message === 'Failed to fetch' ? 'can’t reach proxy' : e.message}`);
+        errors.push(`${c.name}: ${e.message === 'Failed to fetch' ? 'can’t reach proxy' : e.message}`);
       }
     }));
     saveCache(cache);
-    state.templates = settings.people.map((p, i) => (cache[i] ? ICal.parse(cache[i].text) : []));
+    state.templates = {};
+    for (const c of cals) if (cache[c.key]) state.templates[c.key] = ICal.parse(cache[c.key].text);
     state.syncErrors = errors;
     if (Object.keys(cache).length) state.lastSync = new Date();
     render();
@@ -189,17 +212,19 @@
   // All events between two dates, tagged with whose they are, sorted for display.
   function eventsBetween(start, end) {
     const out = [];
-    settings.people.forEach((p, i) => {
-      if (state.hidden.has(i)) return;
+    calendars().forEach((c) => {
+      if (state.hidden.has(c.key)) return;
       const seen = new Set(); // the same event on two of one person's calendars shows once
-      for (const e of ICal.expand(state.templates[i] || [], start, end)) {
+      for (const e of ICal.expand(state.templates[c.key] || [], start, end)) {
         const key = `${e.uid}|${+e.start}|${e.title}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        e.person = i; e.color = p.color;
+        e.person = c.key; e.color = c.color; e.calName = c.name;
         out.push(e);
       }
     });
+    // Events added on the wall or a phone.
+    if (!state.hidden.has('added')) out.push(...Events.between(start, end));
     out.sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start) || a.title.localeCompare(b.title));
     return out;
   }
@@ -220,9 +245,10 @@
   }
 
   function renderLegend() {
-    $('#legend').innerHTML = settings.people.map((p, i) =>
-      `<button class="chip ${state.hidden.has(i) ? 'off' : ''}" data-person="${i}" style="--c:${esc(p.color)}">
-         <span class="dot"></span>${esc(p.name || 'Calendar ' + (i + 1))}</button>`).join('') +
+    $('#legend').innerHTML = calendars().map((c) =>
+      `<button class="chip ${state.hidden.has(c.key) ? 'off' : ''}" data-person="${c.key}" style="--c:${esc(c.color)}">
+         <span class="dot"></span>${esc(c.name)}</button>`).join('') +
+      `<button class="chip note-chip" data-action="add-event">＋ Event</button>` +
       `<button class="chip note-chip" data-action="add-note">＋ Note</button>` +
       (Notes.Store.list().length
         ? `<button class="chip note-chip ${state.notesHidden ? 'off' : ''}" data-action="toggle-notes">📝 ${state.notesHidden ? 'Show' : 'Hide'} notes</button>`
@@ -244,7 +270,7 @@
     }
   }
 
-  function eventCard(e, day, now) {
+  function eventCard(e, day, now, extra = {}) {
     const idx = state.rendered.push(e) - 1;
     let time = '';
     if (!e.allDay) {
@@ -252,8 +278,9 @@
       else time = fmtTime(e.start);
     }
     const done = !e.allDay && e.end < now ? ' done' : '';
-    return `<div class="ev ${e.allDay ? 'allday' : ''}${done}" data-ev="${idx}" style="--c:${esc(e.color)}">
-      ${time ? `<div class="ev-time">${time}</div>` : ''}
+    const badge = extra.badge ? `<span class="ev-badge">${extra.badge}</span>` : '';
+    return `<div class="ev ${e.allDay ? 'allday' : ''}${done} ${extra.cls || ''}" data-ev="${idx}" style="--c:${esc(e.color)}">
+      ${time || badge ? `<div class="ev-time">${time}${badge}</div>` : ''}
       <div class="ev-title">${esc(e.title)}</div></div>`;
   }
 
@@ -270,17 +297,56 @@
       ? start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
       : `${start.toLocaleDateString(undefined, { month: 'short' })} – ${last.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}`;
 
-    let html = '<div class="week">';
+    // Today's column is wider than the others.
+    const thisWeek = today >= start && today < end;
+    $('#today-btn').classList.toggle('invisible', thisWeek);
+    // Today is wider; days already gone this week get narrower.
+    const cols = Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(start, i);
+      return !thisWeek ? '1fr' : sameDay(d, today) ? '1.5fr' : d < today ? '0.7fr' : '1fr';
+    }).join(' ');
+
+    let html = `<div class="week" style="grid-template-columns:${cols}">`;
     for (let i = 0; i < 7; i++) {
       const day = addDays(start, i), next = addDays(day, 1);
       const evs = all.filter(e => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
-      const cls = sameDay(day, today) ? 'today' : (day < today ? 'past' : '');
+      const isToday = sameDay(day, today);
+      const cls = isToday ? 'today' : (day < today ? 'past' : '');
+      const cards = isToday ? todayCards(evs, day, now) : evs.map(e => eventCard(e, day, now)).join('');
       html += `<div class="day ${cls}">
         <div class="day-head"><span class="dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dnum">${day.getDate()}</span></div>
-        <div class="day-events">${evs.length ? evs.map(e => eventCard(e, day, now)).join('') : '<div class="day-empty">—</div>'}</div>
+        <div class="day-events">${evs.length ? cards : '<div class="day-empty">—</div>'}</div>
       </div>`;
     }
+    // Keep each day's scroll position when redrawing.
+    const scrolls = [...document.querySelectorAll('#cal .day-events')].map(el => el.scrollTop);
     $('#cal').innerHTML = html + '</div>';
+    document.querySelectorAll('#cal .day-events').forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
+  }
+
+  // Today: events that are over fade out, a line marks "now", and the current and next events stand out.
+  function todayCards(evs, day, now) {
+    const timed = evs.filter(e => !e.allDay);
+    const current = timed.filter(e => e.start <= now && e.end > now);
+    const upcoming = timed.find(e => e.start > now);
+    let html = '', lineDone = false;
+    const line = `<div class="now-line">${fmtTime(now)}</div>`;
+    for (const e of evs) {
+      if (!lineDone && !e.allDay && e.end > now) { html += line; lineDone = true; }
+      let extra = {};
+      if (current.includes(e)) extra = { cls: 'now', badge: 'Now' };
+      else if (e === upcoming) extra = { cls: 'next', badge: untilText(e.start - now) };
+      html += eventCard(e, day, now, extra);
+    }
+    if (!lineDone && timed.length) html += line;
+    return html;
+  }
+
+  function untilText(ms) {
+    const min = Math.max(1, Math.round(ms / 60000));
+    if (min < 60) return `in ${min} min`;
+    const h = Math.floor(min / 60), m = min % 60;
+    return m && h < 3 ? `in ${h}h ${m}m` : `in ${Math.round(min / 60)} hr`;
   }
 
   function renderMonth() {
@@ -293,6 +359,8 @@
     const all = eventsBetween(gridStart, gridEnd);
     const today = startOfDay(new Date());
     $('#range-label').textContent = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const nowD = new Date();
+    $('#today-btn').classList.toggle('invisible', nowD.getMonth() === first.getMonth() && nowD.getFullYear() === first.getFullYear());
 
     let html = '<div class="month"><div class="month-dows">';
     for (let i = 0; i < 7; i++) html += `<div>${addDays(gridStart, i).toLocaleDateString(undefined, { weekday: 'short' })}</div>`;
@@ -442,7 +510,7 @@
   }
 
   function openEvent(e) {
-    const p = settings.people[e.person] || {};
+    const p = { name: e.calName || '' };
     let when;
     if (e.allDay) {
       const lastDay = addDays(e.end, -1);
@@ -457,7 +525,10 @@
       <h3>${esc(e.title)}</h3>
       <div class="m-when">${when}</div>
       ${e.location ? `<div class="m-where">📍 ${esc(e.location)}</div>` : ''}
-      ${e.description ? `<div class="m-desc">${esc(e.description.slice(0, 1200))}</div>` : ''}`;
+      ${e.description ? `<div class="m-desc">${esc(e.description.slice(0, 1200))}</div>` : ''}
+      ${e.added ? `<button class="pill-btn m-edit" data-edit-event="${esc(e.id)}">✏️ Edit event</button>` : ''}`;
+    const edit = $('#modal-body [data-edit-event]');
+    if (edit) edit.onclick = () => { const rec = Events.get(edit.dataset.editEvent); closeModal(); if (rec) Events.Editor.open(rec); };
     $('#modal').classList.remove('hidden');
   }
   function closeModal() { $('#modal').classList.add('hidden'); }
@@ -795,6 +866,10 @@
     fillSettingsForm();
     $('#settings').classList.remove('hidden');
     $('#s-test-result').textContent = '';
+    state.armedCal = null;
+    renderAddedCals();
+    $('#s-add-cal-form').classList.add('hidden');
+    $('#s-ac-result').textContent = '';
     $('#s-city-result').textContent = settings.weatherPlace ? `Using: ${settings.weatherPlace}` : 'No city set yet.';
     updateMotionForMode();
   }
@@ -843,6 +918,65 @@
         <input type="date" class="cd-date" value="${esc(c.date)}">
         <button class="rm" data-rm-cd="${i}" aria-label="Remove">✕</button>
       </div>`).join('');
+  }
+
+  // New events start on today, or on the first day shown if you've moved to another week or month.
+  function defaultEventDate() {
+    const today = startOfDay(new Date());
+    const first = state.view === 'month' ? new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1) : weekStartOf(state.anchor);
+    const last = state.view === 'month' ? new Date(first.getFullYear(), first.getMonth() + 1, 1) : addDays(first, 7);
+    return today >= first && today < last ? today : first;
+  }
+  function ymdLocal(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+  function renderAddedCals() {
+    const list = calendars().filter(c => c.linkId);
+    $('#s-added-cals').innerHTML = list.length ? list.map(c => `
+      <div class="person" data-cal="${c.linkId}">
+        <span class="slot">🔗</span>
+        <input type="text" class="ac-name" value="${esc(c.name)}" placeholder="Name">
+        <input type="color" class="ac-color" value="${esc(c.color)}">
+        <span class="hint">added here</span>
+        <button class="rm" data-rm-cal="${c.linkId}" aria-label="Remove">${state.armedCal === c.linkId ? 'Remove?' : '✕'}</button>
+      </div>`).join('') : '<p class="hint">None yet.</p>';
+  }
+
+  async function addLinkedCalendar() {
+    const out = $('#s-ac-result');
+    const name = $('#s-ac-name').value.trim();
+    const link = $('#s-ac-link').value.trim();
+    if (!name) { out.textContent = '⚠️ Give the calendar a name.'; return; }
+    if (!/^(https?|webcals?):\/\/\S+\.\S+/i.test(link)) {
+      out.textContent = '⚠️ That doesn’t look like a calendar link. It should start with https:// or webcal:// (look for “iCal”, “ICS” or “subscribe”).';
+      return;
+    }
+    readSettingsForm();
+    if (!draft.proxyUrl.trim()) { out.textContent = '⚠️ Enter your proxy address and access key above first.'; return; }
+    const saved = settings;
+    settings = draft; // use the proxy address and key typed on this screen
+    const rec = { id: window.newId(), type: 'calendar', name, color: $('#s-ac-color').value, link, createdAt: Date.now() };
+    out.textContent = 'Adding…';
+    AddedCals.put(rec);
+    await AddedCals.sync();
+    if (AddedCals.status !== 'synced') {
+      AddedCals.items = Object.fromEntries(Object.entries(AddedCals.items).filter(([id]) => id !== rec.id));
+      AddedCals.dirty.delete(rec.id); AddedCals.persist();
+      out.textContent = `⚠️ Couldn’t save it: ${AddedCals.status === 'nostorage' ? 'the database (DB) isn’t set up in Cloudflare' : AddedCals.lastError}.`;
+      settings = saved;
+      renderAddedCals();
+      return;
+    }
+    try {
+      const r = await fetchCalendar({ linkId: rec.id });
+      out.textContent = `✅ Added “${name}” (${ICal.parse(r.text).length} events).`;
+    } catch (e) {
+      out.textContent = `⚠️ Added “${name}”, but it isn’t working yet: ${e.message === 'Failed to fetch' ? 'can’t reach the proxy' : e.message}. Check the link, or remove it and add it again.`;
+    }
+    settings = saved;
+    $('#s-ac-name').value = ''; $('#s-ac-link').value = '';
+    $('#s-add-cal-form').classList.add('hidden');
+    renderAddedCals();
+    syncCalendars();
   }
 
   function renderPeopleEditor() {
@@ -907,6 +1041,7 @@
     closeSettings();
     state.view = settings.defaultView;
     state.hidden.clear();
+    renderLegend();
     render();
     refreshPhotoList();
     updateWeather();
@@ -922,10 +1057,10 @@
     const saved = settings;
     settings = draft; // fetchCalendar reads from settings
     const lines = [];
-    for (let i = 0; i < draft.people.length; i++) {
-      const name = draft.people[i].name || `Calendar ${i + 1}`;
+    for (const cal of calendars(draft)) {
+      const name = cal.name;
       try {
-        const r = await fetchCalendar(i + 1);
+        const r = await fetchCalendar(cal);
         const n = ICal.parse(r.text).length;
         const [ok, total] = r.links.split('/');
         const linkInfo = total !== '1' ? `, ${ok} of ${total} links working` : '';
@@ -992,7 +1127,7 @@
   const RELOAD_GUARD_KEY = 'wallcal.lastAutoReload';
   const RESUME_KEY = 'wallcal.resumeMode';
   const Updater = {
-    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'photos/photos.json'],
+    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'js/events.js', 'photos/photos.json'],
     base: null,
     pending: false,
     lastCheck: null,
@@ -1069,6 +1204,8 @@
     if (state.mode === 'wallpaper') { $('#wp-clock').innerHTML = clockHTML(now); }
     if (state.mode === 'night' && now.getSeconds() === 0) updateNightClock();
     if (state.mode === 'night') $('#night-clock').innerHTML = clockHTML(now);
+    // Every minute, move the "now" line and the "in 20 min" labels.
+    if (now.getSeconds() === 0 && state.mode === 'active' && state.view === 'week') renderWeek();
     // New day: redraw so "today" moves.
     if (now.toDateString() !== state.lastDay) {
       state.lastDay = now.toDateString();
@@ -1096,11 +1233,12 @@
     $('#legend').onclick = (e) => {
       const act = e.target.closest('[data-action]');
       if (act && act.dataset.action === 'add-note') { addNote(); return; }
+      if (act && act.dataset.action === 'add-event') { Events.Editor.open(null, { date: ymdLocal(defaultEventDate()) }); return; }
       if (act && act.dataset.action === 'toggle-notes') { state.notesHidden = !state.notesHidden; renderLegend(); renderNotes(); return; }
       const chip = e.target.closest('[data-person]');
       if (!chip) return;
-      const i = Number(chip.dataset.person);
-      state.hidden.has(i) ? state.hidden.delete(i) : state.hidden.add(i);
+      const k = chip.dataset.person;
+      state.hidden.has(k) ? state.hidden.delete(k) : state.hidden.add(k);
       render();
     };
 
@@ -1129,6 +1267,27 @@
     $('#s-save').onclick = saveSettingsScreen;
     $('#s-test').onclick = testConnection;
     $('#s-city-find').onclick = findCity;
+    $('#s-add-cal').onclick = () => {
+      $('#s-add-cal-form').classList.remove('hidden');
+      $('#s-ac-result').textContent = '';
+      $('#s-ac-color').value = DEFAULT_COLORS[(calendars().length + 2) % DEFAULT_COLORS.length];
+      setTimeout(() => $('#s-ac-name').focus(), 50);
+    };
+    $('#s-ac-cancel').onclick = () => { $('#s-add-cal-form').classList.add('hidden'); $('#s-ac-result').textContent = ''; };
+    $('#s-ac-save').onclick = addLinkedCalendar;
+    $('#s-added-cals').onclick = (e) => {
+      const rm = e.target.closest('[data-rm-cal]');
+      if (!rm) return;
+      if (state.armedCal !== rm.dataset.rmCal) { state.armedCal = rm.dataset.rmCal; renderAddedCals(); return; }
+      state.armedCal = null;
+      AddedCals.remove(rm.dataset.rmCal);
+    };
+    $('#s-added-cals').onchange = (e) => {
+      const row = e.target.closest('[data-cal]');
+      const c = row && AddedCals.get(row.dataset.cal);
+      if (!c) return;
+      AddedCals.put(Object.assign({}, c, { name: row.querySelector('.ac-name').value.trim() || c.name, color: row.querySelector('.ac-color').value }));
+    };
     $('#s-add-person').onclick = () => {
       readSettingsForm();
       const n = draft.people.length;
@@ -1191,7 +1350,7 @@
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Photos.Store.sync(); Chores.Store.sync(); }
+      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Photos.Store.sync(); Events.Store.sync(); AddedCals.sync(); Chores.Store.sync(); }
     });
   }
 
@@ -1207,6 +1366,23 @@
       }
     });
     Chores.wireBoard($('#chores-panel'));
+    AddedCals.init(() => settings);
+    let calIds = calendars().map(c => c.key).join();
+    AddedCals.onChange(() => {
+      const ids = calendars().map(c => c.key).join();
+      renderLegend();
+      if (!$('#settings').classList.contains('hidden')) {
+        const a = document.activeElement;
+        if (!(a && a.closest && a.closest('#s-added-cals'))) renderAddedCals();
+      }
+      // A calendar arrived from another device: load it. (One just added here loads once the Worker has it.)
+      const grew = ids.split(',').some(k => !calIds.split(',').includes(k));
+      const waiting = calendars().some(c => c.linkId && AddedCals.dirty.has(c.linkId));
+      calIds = ids;
+      if (grew && !waiting) syncCalendars(); else render();
+    });
+    Events.Store.init(() => settings);
+    Events.configure({ use24h: () => settings.use24h, onChange: () => render() });
     Photos.Store.init(() => settings);
     Photos.Store.onChange(() => {
       refreshPhotoList();
@@ -1233,8 +1409,10 @@
     syncCalendars();
     Notes.Store.sync();
     Photos.Store.sync();
+    Events.Store.sync();
+    AddedCals.sync();
     Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty());
-    setInterval(() => { Notes.Store.sync(); Photos.Store.sync(); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
+    setInterval(() => { Notes.Store.sync(); Photos.Store.sync(); Events.Store.sync(); AddedCals.sync(); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
     updateWeather();
     setInterval(updateWeather, 30 * 60000);
     restartRefreshTimer();

@@ -104,9 +104,28 @@
       <label>Access key (the ACCESS_KEY you set in Cloudflare)
         <input id="s-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
+      <h3 class="s-sub">Calendars from Cloudflare secrets</h3>
       <div id="s-people" class="people"></div>
       <div class="row">
-        <button id="s-add-person" class="pill-btn">+ Add calendar</button>
+        <button id="s-add-person" class="pill-btn">+ Add CAL slot</button>
+      </div>
+      <h3 class="s-sub">Calendars added here</h3>
+      <p class="hint">Add any calendar by pasting its iCal link: a shared Family calendar, holidays, a sports or school schedule. The link is kept privately in your Cloudflare database (never in the public code), so this needs the database that notes use.</p>
+      <div id="s-added-cals" class="people"></div>
+      <div id="s-add-cal-form" class="add-cal hidden">
+        <div class="add-cal-row">
+          <input id="s-ac-name" type="text" placeholder="Name, e.g. Family or Holidays" maxlength="40">
+          <input id="s-ac-color" type="color" value="#9a6fd1">
+        </div>
+        <input id="s-ac-link" type="url" placeholder="Paste the iCal link (https://… or webcal://…)" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div class="row">
+          <button id="s-ac-cancel" class="pill-btn">Cancel</button>
+          <button id="s-ac-save" class="pill-btn primary">Add calendar</button>
+        </div>
+      </div>
+      <p id="s-ac-result" class="hint"></p>
+      <div class="row">
+        <button id="s-add-cal" class="pill-btn">＋ Add a calendar link</button>
         <button id="s-test" class="pill-btn">Test connection</button>
       </div>
       <div id="s-test-result" class="hint"></div>
@@ -251,6 +270,7 @@
 <script src="js/notes.js"></script>
 <script src="js/chores.js"></script>
 <script src="js/photos.js"></script>
+<script src="js/events.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
