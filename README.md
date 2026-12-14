@@ -197,6 +197,21 @@ The **Today's chores** panel sits beside the calendar.
 
 **On your phones:** open your site address with `chores.html` on the end (or tap **✅ Chores** at the top of the notes page). Check off, add and edit chores from there. Chores use the same database as sticky notes, so there's nothing new to set up in Cloudflare. Just make sure the Worker has the newest code.
 
+### Groceries 🛒
+The side panel has two tabs: **Chores** and **Groceries**. Type an item and tap **+**. To add several at once, separate them with commas ("milk, eggs, bread"). Tap an item to check it off, and tap **Clear checked** when you're done shopping. Checked items also clear themselves after 2 days. The number on the tab shows how many items are still to buy.
+
+On your phone, open **🛒 Food** (or your site address with `food.html` on the end). It's the same list, so you can check things off in the store while someone at home adds more. It uses the same database as the notes, so there's nothing new to set up.
+
+### Meal plan 🍽️
+At the bottom of each day in the week view there's a **＋ Dinner** button. Tap it, type the meal (or tap one you've had recently), and tap Save. Tonight's dinner also shows on the wallpaper. The phone **🛒 Food** page lists this week's dinners, and you can tap any day there to change it.
+
+### Morning read-out 🔊
+Tap **🔊** in the top bar and the iPad reads today aloud: weather, what's left on the calendar, tonight's dinner, chores left, the grocery count and your next countdown. A card shows the same words, and tapping the card stops it.
+
+To have it read out automatically (for example at 7:00 on weekdays), turn it on in **⚙︎ → Morning read-out**. You can pick a voice there too, and **Read it now** plays a test. Make sure the iPad's volume is up and the side switch or Control Center isn't muting it.
+
+One iPad rule to know: a web app may only speak after someone has touched the screen at least once since it opened. Normally that's fine, because the app stays open for days. If the iPad restarted or the app reloaded overnight and nobody has touched it since, the automatic read-out waits until someone taps the screen. The 🔊 button always works.
+
 ### Countdowns 💍
 In **⚙︎ → Countdowns**, give each one a name (emoji welcome) and a date. "Our wedding 💍" is already there, waiting for a date. The nearest countdown shows under the clock ("**142** days until Our wedding 💍"), and the next two show on the wallpaper. On the day it says "🎉 … is today!". Past dates disappear by themselves.
 
@@ -263,6 +278,8 @@ Want it right away? Tap **⚙︎ → Check for updates now**. You can turn autom
 | `photos.html`, `js/photos-page.js` | The phone page for photos |
 | `js/events.js` | Events added on the wall or a phone: the form, repeats, showing them |
 | `events.html`, `js/events-page.js` | The phone page for events |
+| `food.html`, `js/food-page.js` | The phone page for dinners and groceries |
+| `js/food.js` | Groceries and the meal plan (shared by the wall and phones) |
 | `photos/` | Wallpaper photos + `photos.json` list |
 | `worker/worker.js` | Code you paste into Cloudflare: calendars, notes, chores, photos and events (no secrets in it) |
 | `manifest.webmanifest`, `icons/` | Home Screen icon and full-screen settings |

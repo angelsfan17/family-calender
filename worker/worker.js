@@ -28,6 +28,7 @@
  *                    GET /calendars, PUT /calendars/<id>            (calendar links added in the app)
  *                    GET /cal/link/<id>                             (fetch one of those calendars)
  *                    GET /events, PUT /events/<id>                  (events added on the wall or a phone)
+ *                    GET /food, PUT /food/<id>                      (grocery list and dinner plan)
  */
 
 export default {
@@ -48,7 +49,7 @@ export default {
     // Browsers send this "may I?" check before the real request.
     if (request.method === 'OPTIONS') return reply(null, 204);
     const url = new URL(request.url);
-    const storeMatch = url.pathname.match(/^\/(notes|chores|photos|calendars|events)(\/|$)/);
+    const storeMatch = url.pathname.match(/^\/(notes|chores|photos|calendars|events|food)(\/|$)/);
     const store = storeMatch && storeMatch[1];
     const photoMatch = url.pathname.match(/^\/photo-data\/([A-Za-z0-9_-]{1,60})$/);
     if (request.method !== 'GET' && !((store || photoMatch) && request.method === 'PUT')) return reply('Method not allowed', 405);

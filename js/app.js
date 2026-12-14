@@ -56,6 +56,10 @@
     refreshMinutes: 10,
     countdowns: [{ title: 'Our wedding 💍', date: '' }],
     choresPanel: true,
+    readoutOn: false,
+    readoutTime: '07:00',
+    readoutDays: 'every',
+    readoutVoice: '',
     autoUpdate: true
   };
 
@@ -299,7 +303,7 @@
 
     // Today's column is wider than the others.
     const thisWeek = today >= start && today < end;
-    $('#today-btn').classList.toggle('invisible', thisWeek);
+    $('#today-btn').classList.toggle('hidden', thisWeek);
     // Today is wider; days already gone this week get narrower.
     const cols = Array.from({ length: 7 }, (_, i) => {
       const d = addDays(start, i);
@@ -313,9 +317,13 @@
       const isToday = sameDay(day, today);
       const cls = isToday ? 'today' : (day < today ? 'past' : '');
       const cards = isToday ? todayCards(evs, day, now) : evs.map(e => eventCard(e, day, now)).join('');
+      const dateKey = ymdLocal(day), meal = Food.mealFor(dateKey);
+      const mealBtn = meal ? `<button class="day-meal" data-meal="${dateKey}"><span>🍽️</span>${esc(meal)}</button>`
+        : day >= today ? `<button class="day-meal empty" data-meal="${dateKey}">＋ Dinner</button>` : '';
       html += `<div class="day ${cls}">
         <div class="day-head"><span class="dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dnum">${day.getDate()}</span></div>
         <div class="day-events">${evs.length ? cards : '<div class="day-empty">—</div>'}</div>
+        ${mealBtn}
       </div>`;
     }
     // Keep each day's scroll position when redrawing.
@@ -360,7 +368,7 @@
     const today = startOfDay(new Date());
     $('#range-label').textContent = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     const nowD = new Date();
-    $('#today-btn').classList.toggle('invisible', nowD.getMonth() === first.getMonth() && nowD.getFullYear() === first.getFullYear());
+    $('#today-btn').classList.toggle('hidden', nowD.getMonth() === first.getMonth() && nowD.getFullYear() === first.getFullYear());
 
     let html = '<div class="month"><div class="month-dows">';
     for (let i = 0; i < 7; i++) html += `<div>${addDays(gridStart, i).toLocaleDateString(undefined, { weekday: 'short' })}</div>`;
@@ -412,7 +420,20 @@
   function renderChores() {
     const panel = $('#chores-panel');
     panel.classList.toggle('hidden', !settings.choresPanel);
-    if (settings.choresPanel) Chores.renderBoard(panel);
+    if (!settings.choresPanel) return;
+    const tab = state.panelTab || 'chores';
+    panel.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+    $('#panel-chores').classList.toggle('hidden', tab !== 'chores');
+    $('#panel-groceries').classList.toggle('hidden', tab !== 'groceries');
+    const n = Food.todo().length;
+    $('#gr-count').textContent = n || '';
+    if (tab === 'chores') Chores.renderBoard($('#panel-chores'));
+    else Food.renderGroceries($('#panel-groceries'));
+  }
+
+  function mealWallpaperText() {
+    const meal = Food.mealFor(new Date());
+    return meal ? `🍽️ Tonight: ${meal}` : '';
   }
 
   function choresWallpaperText() {
@@ -690,6 +711,7 @@
     $('#wp-weather').innerHTML = weatherText(true);
     $('#wp-countdown').innerHTML = upcomingCountdowns().slice(0, 2).map(c => `<div>${countdownHTML(c)}</div>`).join('');
     $('#wp-chores').textContent = choresWallpaperText();
+    $('#wp-meal').textContent = mealWallpaperText();
 
     const today = startOfDay(now);
     const upcoming = eventsBetween(today, addDays(today, 8))
@@ -772,6 +794,105 @@
   function renderWeather() {
     $('#weather-mini').innerHTML = weatherText(false);
     if (state.mode === 'wallpaper') $('#wp-weather').innerHTML = weatherText(true);
+  }
+
+  /* ================= 5b. Morning read-out (spoken by the iPad's built-in voice) ================= */
+
+  const Readout = {
+    supported: 'speechSynthesis' in window,
+    unlocked: false,
+    // iPadOS only allows speech after a touch: say "nothing" on the first touch so later read-outs work.
+    unlock() {
+      if (this.unlocked || !this.supported) return;
+      try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); this.unlocked = true; } catch (e) { /* ignore */ }
+    },
+    speaking() { return this.supported && (speechSynthesis.speaking || speechSynthesis.pending); },
+    voice() {
+      const vs = this.supported ? speechSynthesis.getVoices() : [];
+      const lang = (navigator.language || 'en-US').toLowerCase();
+      return vs.find(v => v.name === settings.readoutVoice)
+        || vs.find(v => v.lang.toLowerCase() === lang && v.default)
+        || vs.find(v => v.lang.toLowerCase() === lang)
+        || vs.find(v => v.lang.toLowerCase().startsWith(lang.slice(0, 2))) || null;
+    },
+    fillVoices(selected) {
+      const sel = $('#s-readout-voice');
+      const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
+      const vs = this.supported ? speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(lang)) : [];
+      sel.innerHTML = '<option value="">Default</option>' + vs.map(v => `<option value="${esc(v.name)}">${esc(v.name)} (${esc(v.lang)})</option>`).join('');
+      sel.value = vs.some(v => v.name === selected) ? selected : '';
+    },
+    toggle() { $('#readout').classList.contains('hidden') ? this.start() : this.stop(); },
+    stop() {
+      if (this.supported) speechSynthesis.cancel();
+      $('#readout').classList.add('hidden');
+    },
+    start() {
+      const parts = buildReadout();
+      $('#readout-greet').textContent = parts[0];
+      $('#readout-text').innerHTML = parts.slice(1).map(p => `<p>${esc(p)}</p>`).join('');
+      $('#readout').classList.remove('hidden');
+      if (!this.supported) { $('#readout-text').innerHTML += '<p><b>This browser can’t speak.</b></p>'; return; }
+      speechSynthesis.cancel();
+      const voice = this.voice();
+      // One sentence group at a time: long speeches can get cut off on iPads.
+      parts.forEach((p, i) => {
+        const u = new SpeechSynthesisUtterance(forSpeech(p));
+        if (voice) { u.voice = voice; u.lang = voice.lang; }
+        u.rate = 0.95;
+        if (i === parts.length - 1) u.onend = () => setTimeout(() => { if (!this.speaking()) $('#readout').classList.add('hidden'); }, 2500);
+        u.onerror = () => { if (!this.speaking()) $('#readout').classList.add('hidden'); };
+        speechSynthesis.speak(u);
+      });
+    }
+  };
+  if (Readout.supported) speechSynthesis.onvoiceschanged = () => { if (draft) Readout.fillVoices($('#s-readout-voice').value || draft.readoutVoice); };
+
+  // Emoji read aloud sound odd ("taco emoji"), so leave them out of the spoken version.
+  const forSpeech = (s) => s.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '').replace(/\s+/g, ' ').trim();
+
+  function sayTime(d) {
+    if (settings.use24h) return `${d.getHours()}:${pad(d.getMinutes())}`;
+    const h = d.getHours(), m = d.getMinutes();
+    if (h === 12 && m === 0) return 'noon';
+    return `${h % 12 || 12}${m ? ':' + pad(m) : ''} ${h < 12 ? 'AM' : 'PM'}`;
+  }
+  const sayList = (xs) => xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join('; ')}; and ${xs[xs.length - 1]}`;
+  const plural = (n, one, many) => (n === 1 ? `one ${one}` : `${n} ${many}`);
+
+  function buildReadout() {
+    const now = new Date(), today = startOfDay(now), h = now.getHours();
+    const parts = [`${h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}! It’s ${fmtLongDate(now)}.`];
+
+    const w = state.weather;
+    if (w) {
+      const { label } = weatherInfo(w.code, w.isDay);
+      parts.push(`Right now it’s ${w.temp} degrees${label ? ' and ' + label.toLowerCase() : ''}, with a high of ${w.hi} and a low of ${w.lo}` +
+        (w.rain != null && w.rain >= 30 ? `, and a ${w.rain} percent chance of rain.` : '.'));
+    }
+
+    const several = calendars().length > 1;
+    const evs = eventsBetween(today, addDays(today, 1)).filter(e => e.allDay || e.end > now);
+    const sayEvent = (e) => {
+      const when = e.allDay ? '' : e.start < now ? ` until ${sayTime(e.end)}` : ` at ${sayTime(e.start)}`;
+      const name = e.calName || '';
+      if (!several || !name || name === 'Family') return `${e.title}${when}`;
+      return /^me$/i.test(name) ? `you have ${e.title}${when}` : `${name} has ${e.title}${when}`;
+    };
+    parts.push(evs.length
+      ? `${evs.length === 1 ? 'There’s one thing' : `There are ${evs.length} things`} on the calendar ${h < 12 ? 'today' : 'for the rest of today'}: ${sayList(evs.map(sayEvent))}.`
+      : `There’s nothing ${h < 12 ? '' : 'else '}on the calendar today.`);
+
+    const meal = Food.mealFor(today);
+    if (meal) parts.push(`Dinner tonight is ${meal}.`);
+    const left = Chores.today().filter(x => !x.done).length;
+    if (Chores.today().length) parts.push(left ? `There ${left === 1 ? 'is' : 'are'} ${plural(left, 'chore', 'chores')} left to do today.` : 'All of today’s chores are done. Nice work!');
+    const groceries = Food.todo().length;
+    if (groceries) parts.push(`The grocery list has ${plural(groceries, 'item', 'items')} on it.`);
+    const cd = upcomingCountdowns()[0];
+    if (cd) parts.push(cd.days === 0 ? `Today is the day: ${cd.title}!` : cd.days === 1 ? `${cd.title} is tomorrow!` : `${cd.days} days until ${cd.title}.`);
+    parts.push('Have a great day!');
+    return parts;
   }
 
   /* ================= 6. Motion wake (camera, processed on this iPad only) ================= */
@@ -907,6 +1028,10 @@
     $('#s-version').textContent = Updater.describe();
     $('#s-notes-status').textContent = Notes.Store.describe();
     $('#s-chores').checked = draft.choresPanel;
+    $('#s-readout').checked = draft.readoutOn;
+    $('#s-readout-time').value = draft.readoutTime;
+    $('#s-readout-days').value = draft.readoutDays;
+    Readout.fillVoices(draft.readoutVoice);
     $('#s-chores-status').textContent = Chores.Store.describe();
     renderPeopleEditor();
     renderCountdownEditor();
@@ -1016,6 +1141,10 @@
     draft.units = $('#s-units').value;
     draft.autoUpdate = $('#s-autoupdate').checked;
     draft.choresPanel = $('#s-chores').checked;
+    draft.readoutOn = $('#s-readout').checked;
+    draft.readoutTime = $('#s-readout-time').value || '07:00';
+    draft.readoutDays = $('#s-readout-days').value;
+    draft.readoutVoice = $('#s-readout-voice').value;
     draft.countdowns = $$('#s-countdowns .cd-row').map(row => ({
       title: row.querySelector('.cd-title').value.trim(),
       date: row.querySelector('.cd-date').value
@@ -1128,7 +1257,7 @@
   const RELOAD_GUARD_KEY = 'wallcal.lastAutoReload';
   const RESUME_KEY = 'wallcal.resumeMode';
   const Updater = {
-    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'js/events.js', 'photos/photos.json'],
+    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'js/events.js', 'js/food.js', 'photos/photos.json'],
     base: null,
     pending: false,
     lastCheck: null,
@@ -1172,7 +1301,7 @@
         if (!settings.autoUpdate) return;
         const settingsOpen = !$('#settings').classList.contains('hidden');
         const quiet = state.mode !== 'active' || Date.now() - state.lastInteraction > 60000;
-        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen() || Chores.isModalOpen()) return;
+        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen() || Chores.isModalOpen() || Readout.speaking()) return;
         const last = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
         if (Date.now() - last < 10 * 60000) return;
       }
@@ -1205,6 +1334,15 @@
     if (state.mode === 'wallpaper') { $('#wp-clock').innerHTML = clockHTML(now); }
     if (state.mode === 'night' && now.getSeconds() === 0) updateNightClock();
     if (state.mode === 'night') $('#night-clock').innerHTML = clockHTML(now);
+    // Morning read-out at the chosen time.
+    if (settings.readoutOn) {
+      const hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`, dow = now.getDay();
+      const dayOk = settings.readoutDays === 'weekdays' ? dow >= 1 && dow <= 5 : settings.readoutDays === 'weekends' ? dow === 0 || dow === 6 : true;
+      if (hm === settings.readoutTime && dayOk && state.lastReadout !== now.toDateString()) {
+        state.lastReadout = now.toDateString();
+        Readout.start();
+      }
+    }
     // Every minute, move the "now" line and the "in 20 min" labels.
     if (now.getSeconds() === 0 && state.mode === 'active' && state.view === 'week') renderWeek();
     // New day: redraw so "today" moves.
@@ -1230,6 +1368,14 @@
     $('#today-btn').onclick = goToday;
     $$('.seg button').forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
     $('#settings-btn').onclick = openSettings;
+    $('#chores-panel .panel-tabs').onclick = (e) => {
+      const b = e.target.closest('[data-tab]');
+      if (b) { state.panelTab = b.dataset.tab; renderChores(); }
+    };
+    $('#readout-btn').onclick = () => Readout.toggle();
+    $('#readout').onclick = () => Readout.stop();
+    $('#s-readout-test').onclick = () => { readSettingsForm(); const saved = settings; settings = draft; Readout.start(); settings = saved; };
+    document.addEventListener('pointerdown', () => Readout.unlock(), true);
     // Go to wallpaper now (or night mode, during night hours) instead of waiting. A tap brings it back.
     $('#wallpaper-btn').onclick = () => {
       state.preview = null;
@@ -1252,6 +1398,8 @@
     };
 
     $('#cal').onclick = (e) => {
+      const meal = e.target.closest('[data-meal]');
+      if (meal) { Food.MealEditor.open(meal.dataset.meal); return; }
       const card = e.target.closest('[data-ev]');
       if (card) { openEvent(state.rendered[Number(card.dataset.ev)]); return; }
       const cell = e.target.closest('[data-day]');
@@ -1359,7 +1507,7 @@
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Photos.Store.sync(); Events.Store.sync(); AddedCals.sync(); Chores.Store.sync(); }
+      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Photos.Store.sync(); Events.Store.sync(); AddedCals.sync(); Food.Store.sync(); Chores.Store.sync(); }
     });
   }
 
@@ -1374,7 +1522,7 @@
         if (!$('#settings').classList.contains('hidden')) $('#s-chores-status').textContent = Chores.Store.describe();
       }
     });
-    Chores.wireBoard($('#chores-panel'));
+    Chores.wireBoard($('#panel-chores'));
     AddedCals.init(() => settings);
     let calIds = calendars().map(c => c.key).join();
     AddedCals.onChange(() => {
@@ -1390,6 +1538,13 @@
       calIds = ids;
       if (grew && !waiting) syncCalendars(); else render();
     });
+    Food.Store.init(() => settings);
+    Food.Store.onChange(() => {
+      renderChores();
+      if (state.mode === 'active' && state.view === 'week') renderWeek();
+      if (state.mode === 'wallpaper') $('#wp-meal').textContent = mealWallpaperText();
+    });
+    Food.wireGroceries($('#panel-groceries'));
     Events.Store.init(() => settings);
     Events.configure({ use24h: () => settings.use24h, onChange: () => render() });
     Photos.Store.init(() => settings);
@@ -1420,8 +1575,9 @@
     Photos.Store.sync();
     Events.Store.sync();
     AddedCals.sync();
+    Food.Store.sync().then(() => Food.tidy());
     Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty());
-    setInterval(() => { Notes.Store.sync(); Photos.Store.sync(); Events.Store.sync(); AddedCals.sync(); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
+    setInterval(() => { Notes.Store.sync(); Photos.Store.sync(); Events.Store.sync(); AddedCals.sync(); Food.Store.sync().then(() => Food.tidy()); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
     updateWeather();
     setInterval(updateWeather, 30 * 60000);
     restartRefreshTimer();

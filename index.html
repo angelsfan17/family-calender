@@ -36,6 +36,7 @@
         <button data-view="week">Week</button>
         <button data-view="month">Month</button>
       </div>
+      <button id="readout-btn" class="icon-btn" aria-label="Read today aloud">🔊</button>
       <button id="wallpaper-btn" class="icon-btn" aria-label="Show wallpaper">🖼️</button>
       <button id="settings-btn" class="icon-btn" aria-label="Settings">⚙︎</button>
     </div>
@@ -50,7 +51,14 @@
       <main id="cal" class="cal"></main>
       <div id="notes-layer" class="notes-layer"></div>
     </div>
-    <aside id="chores-panel" class="chores-panel"></aside>
+    <aside id="chores-panel" class="chores-panel">
+      <div class="seg panel-tabs">
+        <button data-tab="chores">Chores</button>
+        <button data-tab="groceries">Groceries <span id="gr-count" class="tab-count"></span></button>
+      </div>
+      <div id="panel-chores"></div>
+      <div id="panel-groceries" class="hidden"></div>
+    </aside>
   </div>
 </div>
 
@@ -66,6 +74,7 @@
       <div id="wp-weather" class="wp-weather"></div>
       <div id="wp-countdown" class="wp-countdown"></div>
       <div id="wp-chores" class="wp-chores"></div>
+      <div id="wp-meal" class="wp-chores"></div>
     </div>
     <div class="wp-right">
       <div id="wp-notes" class="wp-notes"></div>
@@ -80,6 +89,14 @@
 </div>
 
 <!-- ===== Event details popup ===== -->
+<div id="readout" class="readout hidden">
+  <div class="readout-card">
+    <div class="readout-title">🔊 <span id="readout-greet"></span></div>
+    <div id="readout-text" class="readout-text"></div>
+    <div class="readout-hint">Tap to stop</div>
+  </div>
+</div>
+
 <div id="modal" class="modal hidden">
   <div class="modal-card">
     <div id="modal-body"></div>
@@ -160,9 +177,24 @@
 
     <section>
       <h2>Chores</h2>
-      <label class="check"><input id="s-chores" type="checkbox"> Show the chores panel beside the calendar</label>
+      <label class="check"><input id="s-chores" type="checkbox"> Show the side panel (chores and groceries) beside the calendar</label>
       <p id="s-chores-status" class="hint"></p>
       <p class="hint">Add and edit chores and people with the ✏️ button on the chores panel. On your phones, open your site address followed by <code>chores.html</code>.</p>
+    </section>
+
+    <section>
+      <h2>Morning read-out</h2>
+      <p class="hint">Tap 🔊 in the top bar any time to hear today read aloud: weather, events, dinner, chores and your next countdown.</p>
+      <label class="check"><input id="s-readout" type="checkbox"> Also read it out automatically</label>
+      <div class="grid2">
+        <label>At <input id="s-readout-time" type="time"></label>
+        <label>On
+          <select id="s-readout-days"><option value="every">Every day</option><option value="weekdays">Weekdays</option><option value="weekends">Weekends</option></select>
+        </label>
+      </div>
+      <label>Voice <select id="s-readout-voice"><option value="">Default</option></select></label>
+      <button id="s-readout-test" class="pill-btn">▶︎ Read it now</button>
+      <p class="hint">Turn the iPad's volume up. iPadOS only lets a web app speak after someone has touched the screen at least once since the app opened. If the calendar restarts overnight, for example after an update, the automatic read-out waits until someone taps the screen.</p>
     </section>
 
     <section>
@@ -272,6 +304,7 @@
 <script src="js/chores.js"></script>
 <script src="js/photos.js"></script>
 <script src="js/events.js"></script>
+<script src="js/food.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
