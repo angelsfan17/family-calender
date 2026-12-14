@@ -2,7 +2,7 @@
  * notes.js — sticky notes you can draw on (Apple Pencil or finger) or type.
  * Shared by the wall calendar (index.html) and the phone page (notes.html).
  *
- *   Notes.Store   keeps the notes, saves them on this device, and syncs them through your Worker
+ *   Notes.Store   keeps the notes on this device and syncs them through your Worker (needs sync.js)
  *   Notes.render  draws a note onto a <canvas>
  *   Notes.Editor  the big drawing screen
  *
@@ -106,127 +106,14 @@
     for (const s of note.strokes || []) drawStroke(ctx, s, size);
   }
 
-  /* ================= Store & sync ================= */
+  /* ================= Store & sync (see sync.js) ================= */
 
-  const Store = {
-    notes: {},          // id → note (deleted notes are kept briefly so the deletion syncs)
-    dirty: new Set(),   // ids changed here that the server hasn't confirmed yet
-    status: 'local',    // 'local' | 'synced' | 'nostorage' | 'error'
-    lastError: '',
-    getConfig: () => ({}),
-    listeners: new Set(),
-    syncing: false,
-    again: false,
-
-    init(getConfig) {
-      this.getConfig = getConfig;
-      try {
-        const d = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
-        this.notes = d.notes || {};
-        this.dirty = new Set(d.dirty || []);
-      } catch (e) { /* start empty */ }
-    },
-    persist() {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify({ notes: this.notes, dirty: [...this.dirty] })); }
-      catch (e) { console.warn('Could not save notes on this device', e); }
-    },
-    onChange(fn) { this.listeners.add(fn); },
-    emit() { this.listeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } }); },
-    list() {
-      return Object.values(this.notes).filter(n => !n.deleted).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    },
-    newNote(x, y) {
-      return {
-        id: uid(), color: NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)],
-        x, y, text: '', strokes: [], createdAt: Date.now(), updatedAt: Date.now()
-      };
-    },
-    put(note) {
-      note.updatedAt = Date.now();
-      this.notes[note.id] = note;
-      this.dirty.add(note.id);
-      this.persist();
-      this.emit();
-      this.sync();
-    },
-    remove(id) {
-      const n = this.notes[id];
-      if (n) this.put({ id, deleted: true, createdAt: n.createdAt });
-    },
-    base() {
-      const c = this.getConfig() || {};
-      let b = (c.proxyUrl || '').trim().replace(/\/+$/, '');
-      if (!b) return null;
-      if (!/^https?:\/\//i.test(b)) b = 'https://' + b;
-      return b;
-    },
-    setStatus(s, err = '') {
-      const changed = this.status !== s || this.lastError !== err;
-      this.status = s; this.lastError = err;
-      if (changed) this.emit();
-    },
-
-    async sync() {
-      if (this.syncing) { this.again = true; return; }
-      const base = this.base();
-      if (!base) { this.setStatus('local'); return; }
-      this.syncing = true;
-      try {
-        const auth = { Authorization: `Bearer ${(this.getConfig().accessKey || '').trim()}` };
-        const res = await fetch(`${base}/notes`, { headers: auth, cache: 'no-store' });
-        if (res.status === 501) { this.setStatus('nostorage'); return; }
-        if (res.status === 401) throw new Error('wrong access key');
-        if (!res.ok) throw new Error(`error ${res.status}`);
-        const server = {};
-        for (const n of (await res.json()).notes || []) server[n.id] = n;
-
-        // Take anything newer from the server.
-        let changed = false;
-        for (const n of Object.values(server)) {
-          const mine = this.notes[n.id];
-          if (!mine || n.updatedAt > mine.updatedAt) {
-            this.notes[n.id] = n;
-            this.dirty.delete(n.id);
-            changed = true;
-          }
-        }
-        // Anything here the server doesn't have yet gets sent up.
-        for (const n of Object.values(this.notes)) if (!server[n.id] && !n.deleted) this.dirty.add(n.id);
-
-        for (const id of [...this.dirty]) {
-          const n = this.notes[id];
-          if (!n) { this.dirty.delete(id); continue; }
-          const put = await fetch(`${base}/notes/${encodeURIComponent(id)}`, {
-            method: 'PUT', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(n)
-          });
-          if (put.status === 501) { this.setStatus('nostorage'); return; }
-          if (put.ok) this.dirty.delete(id);
-        }
-        // Forget deletions once the server has them and they're over a week old.
-        const weekAgo = Date.now() - 7 * 86400000;
-        for (const [id, n] of Object.entries(this.notes)) {
-          if (n.deleted && !this.dirty.has(id) && n.updatedAt < weekAgo) { delete this.notes[id]; changed = true; }
-        }
-        this.persist();
-        if (changed) this.emit();
-        this.setStatus('synced');
-      } catch (e) {
-        this.setStatus('error', e.message === 'Failed to fetch' ? 'can’t reach the proxy' : e.message);
-      } finally {
-        this.syncing = false;
-        if (this.again) { this.again = false; this.sync(); }
-      }
-    },
-
-    describe() {
-      switch (this.status) {
-        case 'synced': return 'Notes sync with your phones ✅';
-        case 'nostorage': return 'Notes are only on this device: the notes database (DB) isn’t set up in Cloudflare yet.';
-        case 'error': return `Notes couldn’t sync (${this.lastError}). They’re saved here and will sync later.`;
-        default: return 'Notes are only on this device (no proxy address set).';
-      }
-    }
-  };
+  const Store = root.makeSyncStore({ key: STORE_KEY, path: '/notes', label: 'Notes' });
+  Object.defineProperty(Store, 'notes', { get() { return this.items; } });
+  Store.newNote = (x, y) => ({
+    id: uid(), color: NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)],
+    x, y, text: '', strokes: [], createdAt: Date.now(), updatedAt: Date.now()
+  });
 
   /* ================= Editor ================= */
 

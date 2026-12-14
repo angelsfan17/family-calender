@@ -44,9 +44,12 @@
     <div id="countdown-chip" class="countdown-chip"></div>
     <div id="status" class="status"></div>
   </div>
-  <div class="cal-wrap">
-    <main id="cal" class="cal"></main>
-    <div id="notes-layer" class="notes-layer"></div>
+  <div class="main-row">
+    <div class="cal-wrap">
+      <main id="cal" class="cal"></main>
+      <div id="notes-layer" class="notes-layer"></div>
+    </div>
+    <aside id="chores-panel" class="chores-panel"></aside>
   </div>
 </div>
 
@@ -61,6 +64,7 @@
       <div id="wp-date" class="wp-date"></div>
       <div id="wp-weather" class="wp-weather"></div>
       <div id="wp-countdown" class="wp-countdown"></div>
+      <div id="wp-chores" class="wp-chores"></div>
     </div>
     <div class="wp-right">
       <div id="wp-notes" class="wp-notes"></div>
@@ -132,6 +136,13 @@
       <p class="hint">The nearest one shows under the clock; the next two show on the wallpaper. Past dates hide automatically.</p>
       <div id="s-countdowns"></div>
       <button id="s-add-countdown" class="pill-btn">+ Add countdown</button>
+    </section>
+
+    <section>
+      <h2>Chores</h2>
+      <label class="check"><input id="s-chores" type="checkbox"> Show the chores panel beside the calendar</label>
+      <p id="s-chores-status" class="hint"></p>
+      <p class="hint">Add and edit chores and people with the ✏️ button on the chores panel. On your phones, open your site address followed by <code>chores.html</code>.</p>
     </section>
 
     <section>
@@ -225,7 +236,9 @@
 
 <script src="js/ical.js"></script>
 <script src="js/demo.js"></script>
+<script src="js/sync.js"></script>
 <script src="js/notes.js"></script>
+<script src="js/chores.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

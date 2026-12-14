@@ -52,6 +52,7 @@
     units: 'fahrenheit',
     refreshMinutes: 10,
     countdowns: [{ title: 'Our wedding 💍', date: '' }],
+    choresPanel: true,
     autoUpdate: true
   };
 
@@ -210,6 +211,7 @@
     renderCountdownChip();
     renderStatus();
     if (state.view === 'month') renderMonth(); else renderWeek();
+    renderChores();
     renderNotes();
     if (state.mode === 'wallpaper') renderWallpaperInfo();
   }
@@ -332,6 +334,20 @@
   function renderCountdownChip() {
     const next = upcomingCountdowns()[0];
     $('#countdown-chip').innerHTML = next ? countdownHTML(next) : '';
+  }
+
+  /* ----- Chores panel ----- */
+
+  function renderChores() {
+    const panel = $('#chores-panel');
+    panel.classList.toggle('hidden', !settings.choresPanel);
+    if (settings.choresPanel) Chores.renderBoard(panel);
+  }
+
+  function choresWallpaperText() {
+    if (!Chores.today().length) return '';
+    const left = Chores.leftToday();
+    return left ? `✅ ${left} chore${left === 1 ? '' : 's'} left today` : '🎉 All chores done today!';
   }
 
   /* ----- Sticky notes on the calendar ----- */
@@ -566,6 +582,7 @@
     $('#wp-date').textContent = fmtLongDate(now);
     $('#wp-weather').innerHTML = weatherText(true);
     $('#wp-countdown').innerHTML = upcomingCountdowns().slice(0, 2).map(c => `<div>${countdownHTML(c)}</div>`).join('');
+    $('#wp-chores').textContent = choresWallpaperText();
 
     const today = startOfDay(now);
     const upcoming = eventsBetween(today, addDays(today, 8))
@@ -774,6 +791,8 @@
     $('#s-autoupdate').checked = draft.autoUpdate;
     $('#s-version').textContent = Updater.describe();
     $('#s-notes-status').textContent = Notes.Store.describe();
+    $('#s-chores').checked = draft.choresPanel;
+    $('#s-chores-status').textContent = Chores.Store.describe();
     renderPeopleEditor();
     renderCountdownEditor();
   }
@@ -821,6 +840,7 @@
     draft.motionAtNight = $('#s-motion-night').checked;
     draft.units = $('#s-units').value;
     draft.autoUpdate = $('#s-autoupdate').checked;
+    draft.choresPanel = $('#s-chores').checked;
     draft.countdowns = $$('#s-countdowns .cd-row').map(row => ({
       title: row.querySelector('.cd-title').value.trim(),
       date: row.querySelector('.cd-date').value
@@ -923,7 +943,7 @@
   const RELOAD_GUARD_KEY = 'wallcal.lastAutoReload';
   const RESUME_KEY = 'wallcal.resumeMode';
   const Updater = {
-    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/notes.js', 'photos/photos.json'],
+    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'photos/photos.json'],
     base: null,
     pending: false,
     lastCheck: null,
@@ -967,7 +987,7 @@
         if (!settings.autoUpdate) return;
         const settingsOpen = !$('#settings').classList.contains('hidden');
         const quiet = state.mode !== 'active' || Date.now() - state.lastInteraction > 60000;
-        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen()) return;
+        if (!quiet || settingsOpen || !$('#modal').classList.contains('hidden') || Notes.Editor.isOpen() || Chores.isModalOpen()) return;
         const last = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
         if (Date.now() - last < 10 * 60000) return;
       }
@@ -1106,11 +1126,22 @@
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); }
+      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Chores.Store.sync(); }
     });
   }
 
   async function init() {
+    Chores.Store.init(() => settings);
+    Chores.configure({
+      weekStart: () => settings.weekStart,
+      seedPeople: () => settings.people,
+      onChange: () => {
+        renderChores();
+        if (state.mode === 'wallpaper') $('#wp-chores').textContent = choresWallpaperText();
+        if (!$('#settings').classList.contains('hidden')) $('#s-chores-status').textContent = Chores.Store.describe();
+      }
+    });
+    Chores.wireBoard($('#chores-panel'));
     Notes.Store.init(() => settings);
     Notes.Store.onChange(() => {
       renderLegend();
@@ -1130,7 +1161,8 @@
     await loadPhotos();
     syncCalendars();
     Notes.Store.sync();
-    setInterval(() => Notes.Store.sync(), 30000);
+    Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty());
+    setInterval(() => { Notes.Store.sync(); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
     updateWeather();
     setInterval(updateWeather, 30 * 60000);
     restartRefreshTimer();

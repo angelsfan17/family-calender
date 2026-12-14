@@ -161,6 +161,18 @@ Notes sync through your Worker into a free Cloudflare **D1** database. Until it'
 
 The Worker creates the notes table by itself, so there's no database code to write.
 
+### Chores ✅
+The **Today's chores** panel sits beside the calendar.
+- **Tap a chore** to check it off, and tap again to undo. Chores for **Anyone** ask "Who did it?" so the right person gets the stars.
+- **✏️ (top of the panel)** opens the chore list: add, edit or delete chores, and manage **People**. Your calendar names are added automatically the first time, and you can add more (kids, roommates) with their own colors. If you remove a person, their chores move to Anyone.
+- **Each chore has:** a name (emoji welcome), who it's for, how it repeats (**Every day**, **Some days** like Mon & Thu, or **Once** on a date), and 1–3 ⭐.
+- **Check-offs reset each day.** A one-time chore that's missed stays on the list as **overdue** until it's done.
+- **This week** at the bottom totals everyone's stars, with a 👑 for the leader. It starts over each week (using your "week starts on" setting).
+- **The wallpaper** shows "✅ 3 chores left today", or 🎉 when they're all done.
+- **To hide the panel:** turn off **⚙︎ → Chores → Show the chores panel**.
+
+**On your phones:** open your site address with `chores.html` on the end (or tap **✅ Chores** at the top of the notes page). Check off, add and edit chores from there. Chores use the same database as sticky notes, so there's nothing new to set up in Cloudflare. Just make sure the Worker has the newest code.
+
 ### Countdowns 💍
 In **⚙︎ → Countdowns**, give each one a name (emoji welcome) and a date. "Our wedding 💍" is already there, waiting for a date. The nearest countdown shows under the clock ("**142** days until Our wedding 💍"), and the next two show on the wallpaper. On the day it says "🎉 … is today!". Past dates disappear by themselves.
 
@@ -218,10 +230,13 @@ Want it right away? Tap **⚙︎ → Check for updates now**. You can turn autom
 | `js/app.js` | The app: views, wallpaper, night mode, motion, settings |
 | `js/ical.js` | Reads calendar (.ics) files, including repeating events |
 | `js/demo.js` | Sample events shown before you connect calendars |
-| `js/notes.js` | Sticky notes: drawing, the note editor, syncing |
+| `js/sync.js` | Syncs notes and chores through your Worker |
+| `js/notes.js` | Sticky notes: drawing and the note editor |
+| `js/chores.js` | Chores: today's list, check-offs, stars, chore editor, people |
 | `notes.html`, `js/notes-page.js` | The phone page for sticky notes |
+| `chores.html`, `js/chores-page.js` | The phone page for chores |
 | `photos/` | Wallpaper photos + `photos.json` list |
-| `worker/worker.js` | Code you paste into Cloudflare: calendars and notes (no secrets in it) |
+| `worker/worker.js` | Code you paste into Cloudflare: calendars, notes and chores (no secrets in it) |
 | `manifest.webmanifest`, `icons/` | Home Screen icon and full-screen settings |
 
 Settings and the last-downloaded calendars are saved on the iPad only (in the browser's storage), so the calendar still shows if the internet drops for a while.
