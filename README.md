@@ -1,0 +1,190 @@
+# Family Wall Calendar — setup guide
+
+A wall calendar for an iPad: a big week view (with a month view), both of your Google calendars color-coded, a photo wallpaper when nobody's using it, a dim night clock, and optional camera motion-wake.
+
+You'll set up three free things. Plan on about 30–45 minutes the first time.
+
+| Piece | What it does | Cost |
+|---|---|---|
+| **GitHub Pages** | Hosts the app (this folder) at a web address | Free |
+| **Cloudflare Worker** | A tiny private "middleman" that fetches your calendars and keeps the private links secret | Free |
+| **Your iPad** | Runs the app full screen from the Home Screen | — |
+
+---
+
+## How it fits together (and why)
+
+```
+iPad app  ──(access key)──▶  Cloudflare Worker  ──(secret links)──▶  Google Calendar
+(public code,                (holds the secret                       (your two calendars)
+ no secrets)                  links as "Secrets")
+```
+
+- **Why a middleman?** Browsers have a safety rule (called *CORS*) that stops a web page from reading Google's calendar feed directly. The Worker fetches it for the app.
+- **Why does this keep the links private?** The website code on GitHub is public. Your private calendar links never go in it. They're stored as encrypted **Secrets** inside Cloudflare. The app only knows the Worker's address and an **access key** you type into the iPad, which is saved on that iPad only.
+
+---
+
+## Step 1 — Get your two private calendar links (Google)
+
+Do this **once for each of you**, each signed into your own Google account, on a computer (it's hard to find on a phone).
+
+1. Go to **calendar.google.com**.
+2. Click the **gear ⚙️** (top right) → **Settings**.
+3. On the left, under **Settings for my calendars**, click your calendar (usually your name).
+4. Scroll down to **Integrate calendar**.
+5. Copy the **Secret address in iCal format**. It's just below "Public address in iCal format", and its box looks blank until you click the eye 👁 or copy icon.
+   - ✅ Right link: contains **`private-`** and ends in `basic.ics`.
+   - ❌ Wrong link: the *Public* address (contains `/public/`). Google refuses it unless your calendar is public.
+6. **Several calendars?** (e.g. personal + gym + a shared "Family" calendar you created) Copy the secret address of each one you **own**. They can all go in the same person's color (Step 2).
+
+> 🔒 Treat this link like a password: anyone who has it can see that calendar. Don't email or post it. If it ever leaks, click **Reset** next to it and update the Worker (Step 2).
+>
+> **No "Secret address" option?** Check you picked a calendar under **Settings for *my* calendars** (calendars shared *with* you don't have one), and that you're on a computer, not the phone app. **Work and school accounts** usually have it switched off by the company, so use a personal `@gmail.com` calendar instead. Don't make a calendar *public* to get around this.
+
+Keep both links handy (a note on your computer is fine for now). You'll paste them into Cloudflare next.
+
+---
+
+## Step 2 — Create the Cloudflare Worker (the middleman)
+
+1. Sign up for free at **dash.cloudflare.com** (no credit card needed).
+2. In the left menu, open **Compute (Workers)** → **Workers & Pages** → **Create** → **Create Worker** (choose the "Hello World" starter if asked).
+3. Name it `wall-calendar` and click **Deploy**.
+4. Click **Edit code**. Delete everything in the editor, then paste in the whole contents of [`worker/worker.js`](worker/worker.js) from this folder. Click **Deploy**.
+5. Go back to the Worker → **Settings** → **Variables and Secrets** → **Add**. Add these, choosing type **Secret** for the first three:
+
+   | Name | Type | Value |
+   |---|---|---|
+   | `CAL_1` | Secret | Your secret Google link(s) |
+   | `CAL_2` | Secret | Your fiancé's secret Google link(s) |
+   | `ACCESS_KEY` | Secret | A long made-up password, e.g. `maple-orbit-7731-teacup-harbor` (no spaces) |
+   | `ALLOWED_ORIGINS` | Text | Your GitHub Pages address from Step 3, e.g. `https://yourname.github.io` (add this after Step 3) |
+
+   Click **Deploy** / **Save** after adding them.
+6. Copy your Worker's address. It looks like `https://wall-calendar.yourname.workers.dev`. Open it in a browser: you should see **"Wall calendar proxy is running ✅"**.
+
+> **More than one calendar per person:** paste all of that person's links into the same secret, **separated by commas**, e.g.
+> `https://calendar.google.com/…/private-aaa…/basic.ics, https://calendar.google.com/…/private-bbb…/basic.ics`
+> They're combined and shown in that person's color. If the same event is on two of them, it shows once.
+>
+> **A separate color** (say, a shared "Family" calendar): add `CAL_3` here and tap **+ Add calendar** in the app.
+>
+> **Updating an old Worker:** if you set up the Worker before this feature, paste the new [`worker/worker.js`](worker/worker.js) into **Edit code** again and click **Deploy**. Your secrets stay as they are.
+
+---
+
+## Step 3 — Put the app on GitHub Pages (free hosting)
+
+1. Sign up at **github.com** (free).
+2. Click **+** (top right) → **New repository**. Name it `family-calendar`, choose **Public**, then click **Create repository**.
+3. On the new repo page, click **uploading an existing file**.
+4. Open this `family-wall-calendar` folder on your computer, select **everything inside it** (`index.html`, `css`, `js`, `photos`, `icons`, `worker`, `manifest.webmanifest`, `README.md`), and drag it all into the browser. Don't drag the outer folder itself. Click **Commit changes**.
+5. Go to the repo's **Settings** → **Pages**. Under **Source** choose **Deploy from a branch**, pick branch **main** and folder **/ (root)**, then click **Save**.
+6. Wait 1–2 minutes and refresh that page. It will show your site address, e.g. `https://yourname.github.io/family-calendar/`.
+7. Now go back to Cloudflare and add `ALLOWED_ORIGINS` = `https://yourname.github.io` (just the first part, with no `/family-calendar`).
+
+> ⚠️ Free GitHub Pages sites are **public**: anyone who guesses the address can open it. That's OK because the code has no secrets (without your access key it only shows sample events). But **any photos you put in the `photos` folder are public too.** Only use photos you'd be fine with a stranger seeing, like landscapes or pets. (A later version could serve private photos through the Worker.)
+
+---
+
+## Step 4 — Add your own wallpaper photos
+
+1. Pick some landscape photos. Shrink them to about **2000 pixels wide** (under ~1 MB each) so they load quickly. On a Mac: open in Preview → **Tools → Adjust Size**.
+2. In your GitHub repo, open the `photos` folder → **Add file → Upload files** → drop them in → **Commit changes**.
+3. Still in `photos`, click `photos.json` → the **pencil ✏️** to edit. List your file names exactly as they're spelled (capital letters matter):
+   ```json
+   {
+     "photos": [
+       "beach.jpg",
+       "hike-2025.jpg",
+       "dog.jpg"
+     ]
+   }
+   ```
+   Keep the quotes and commas as shown (no comma after the last one). Click **Commit changes**. You can delete the `sample-…svg` files if you like.
+
+---
+
+## Step 5 — Set up the iPad
+
+**Install the app**
+1. On the iPad, open **Safari** and go to your GitHub Pages address.
+2. Tap the **Share** button → **Add to Home Screen** → **Add**.
+3. Open it from the new **Calendar** icon (not from Safari). It runs full screen this way.
+
+**Connect your calendars (in the app)**
+1. Tap **⚙︎** (top right).
+2. **Proxy address**: your Worker address from Step 2.
+3. **Access key**: the same `ACCESS_KEY` you made up.
+4. Set the names and colors for calendar 1 and 2.
+5. Tap **Test connection**. You should see two ✅ (with several links per person it also says e.g. "3 of 3 links working"). If not, see Troubleshooting below.
+6. Under **Weather**, type your city, tap **Find**, and check the match.
+7. Tap **Save**.
+
+**iPad settings for a wall display** (in the iPad's **Settings** app)
+- **Display & Brightness → Auto-Lock → Never**, so the screen doesn't turn off.
+- **Accessibility → Display & Text Size → Auto-Brightness → On**. It dims the screen in a dark room, which helps at night.
+- **Accessibility → Guided Access → On** (set a passcode, and set **Display Auto-Lock** to **Never**). Then open the calendar and **triple-click** the top (or Home) button → **Start**. This locks the iPad to the calendar so nobody swipes out of it. Triple-click again and enter the passcode to exit.
+- **Focus → Do Not Disturb**: turn it on (or schedule it) so notifications don't pop up over the calendar.
+- **Battery**: keep it plugged in. If you have **Battery → Charging** options (like an 80% limit or Optimized Charging), turn them on to protect the battery.
+
+---
+
+## Using it
+
+- **Tap an event** to see details (time, place, notes).
+- **Swipe left/right** or use **‹ ›** to change weeks or months. **Today** jumps back.
+- **Tap a name** under the clock to hide or show that person's events.
+- **Month view**: tap a day to jump to that week.
+- After a few minutes without a touch, it fades to the **photo wallpaper**. **Tap** anywhere to come back. It returns to this week automatically.
+- Between **10pm and 6am** it switches to a **near-black night clock**. A tap wakes it for a minute.
+- Calendars refresh every 10 minutes. The line under the clock shows the last update or any problem.
+
+### Motion wake (optional)
+In **⚙︎ → Motion wake**, turn it on. The iPad will ask for camera permission: tap **Allow**. Wave your hand: the meter should jump past the red line and show "👋 Motion detected!". Adjust **Sensitivity** if it triggers too easily (or not enough).
+
+- 🔒 The camera image never leaves the iPad and is never saved. The app only compares tiny 48×36-pixel gray snapshots to see if anything changed.
+- iPads show a **green dot** while the camera is on. That's normal.
+- iOS may ask for camera permission again after the app is closed or the iPad restarts.
+- By default it doesn't wake the screen at night. There's a checkbox for that.
+
+### A note on night mode
+A web app can't change the iPad's real screen brightness, so night mode shows black pixels, and the backlight still glows faintly. Auto-Brightness (above) helps a lot. You can also lower brightness by hand in Control Center.
+
+---
+
+## Updating the app later
+Edit or upload files in your GitHub repo, wait a minute or two, then on the iPad tap **⚙︎ → Reload app**.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| "Showing sample events" | The Proxy address in ⚙︎ is empty. Fill it in and Save. |
+| ❌ wrong proxy address | It should look like `https://wall-calendar.yourname.workers.dev` with nothing after `.workers.dev`. |
+| ❌ wrong access key | The key in the app must exactly match `ACCESS_KEY` in Cloudflare (watch for extra spaces). |
+| ❌ no secret named exactly CAL_2 | Add the `CAL_2` secret in Cloudflare (capitals, underscore, number) and Deploy. |
+| ❌ can't reach the proxy | Check the Worker address (starts with `https://`). Also check `ALLOWED_ORIGINS` is exactly `https://yourname.github.io`, or delete that variable to allow any site. |
+| ❌ Google rejected the link (404 or 401) | You probably copied the *Public* address. Copy the **Secret** one (contains `private-`) and update the secret in Cloudflare (Step 1). It also happens if the link was reset. |
+| ⚠️ link 2: Google returned 404 | That person has several links and one of them is bad. Count along the commas in that secret to find which one, then replace it. The others still show meanwhile. |
+| A new event is missing | Wait up to 10 minutes (Google's feed can occasionally lag a bit longer), or tap ⚙︎ → Reload app to refresh right away. |
+| Wallpaper shows a purple gradient | No photos found: check the names in `photos.json` match your files exactly. |
+| Screen turns off | Set Auto-Lock to Never (and Guided Access → Display Auto-Lock → Never). |
+
+---
+
+## What's in this folder
+
+| File | What it is |
+|---|---|
+| `index.html` | The page itself |
+| `css/style.css` | Colors, sizes, layout |
+| `js/app.js` | The app: views, wallpaper, night mode, motion, settings |
+| `js/ical.js` | Reads calendar (.ics) files, including repeating events |
+| `js/demo.js` | Sample events shown before you connect calendars |
+| `photos/` | Wallpaper photos + `photos.json` list |
+| `worker/worker.js` | Code you paste into Cloudflare (no secrets in it) |
+| `manifest.webmanifest`, `icons/` | Home Screen icon and full-screen settings |
+
+Settings and the last-downloaded calendars are saved on the iPad only (in the browser's storage), so the calendar still shows if the internet drops for a while.

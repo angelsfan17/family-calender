@@ -1,0 +1,876 @@
+/*
+ * app.js — the Family Wall Calendar.
+ *
+ * Sections:
+ *   1. Settings (saved on this iPad only, in the browser's local storage)
+ *   2. Calendar data (fetched through your Cloudflare Worker)
+ *   3. Drawing the week and month views
+ *   4. Screen modes: normal, wallpaper (idle) and night
+ *   5. Weather
+ *   6. Motion wake (camera)
+ *   7. Settings screen
+ *   8. Start-up
+ */
+(() => {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pad = (n) => String(n).padStart(2, '0');
+
+  /* ================= 1. Settings ================= */
+
+  const SETTINGS_KEY = 'wallcal.settings.v1';
+  const CACHE_KEY = 'wallcal.cache.v1';
+  const DEFAULT_COLORS = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444'];
+
+  const DEFAULTS = {
+    proxyUrl: '',
+    accessKey: '',
+    people: [
+      { name: 'Me', color: DEFAULT_COLORS[0] },
+      { name: 'Fiancé', color: DEFAULT_COLORS[1] }
+    ],
+    theme: 'light',
+    scale: '1',
+    defaultView: 'week',
+    weekStart: 0,
+    use24h: false,
+    idleMinutes: 3,
+    photoSeconds: 30,
+    nightEnabled: true,
+    nightStart: '22:00',
+    nightEnd: '06:00',
+    nightWakeSeconds: 60,
+    motionEnabled: false,
+    motionSensitivity: 'medium',
+    motionAtNight: false,
+    weatherPlace: '',
+    weatherLat: null,
+    weatherLon: null,
+    units: 'fahrenheit',
+    refreshMinutes: 10
+  };
+
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      return Object.assign({}, DEFAULTS, saved);
+    } catch (e) {
+      return Object.assign({}, DEFAULTS);
+    }
+  }
+  function saveSettings() {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }
+
+  let settings = loadSettings();
+
+  const state = {
+    view: settings.defaultView,
+    anchor: startOfDay(new Date()),
+    templates: [],        // parsed events per person
+    demo: false,
+    lastSync: null,
+    syncErrors: [],
+    hidden: new Set(),    // people hidden via the legend
+    rendered: [],         // events drawn on screen (for tap-to-open)
+    mode: 'active',       // 'active' | 'wallpaper' | 'night'
+    preview: null,        // forced mode from "Preview" buttons
+    lastInteraction: Date.now(),
+    wakeUntil: 0,
+    swallowClickUntil: 0,
+    weather: null,
+    photos: [],
+    photoIndex: 0,
+    photoTimer: null,
+    wakeLock: null,
+    lastDay: new Date().toDateString()
+  };
+
+  /* ================= Date helpers ================= */
+
+  function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+  function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+  function sameDay(a, b) { return a.toDateString() === b.toDateString(); }
+  function weekStartOf(d) {
+    const x = startOfDay(d);
+    return addDays(x, -((x.getDay() - settings.weekStart + 7) % 7));
+  }
+  function fmtTime(d) {
+    if (settings.use24h) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    let h = d.getHours(); const m = d.getMinutes();
+    const ap = h < 12 ? 'am' : 'pm';
+    h = h % 12 || 12;
+    return m ? `${h}:${pad(m)}${ap}` : `${h}${ap}`;
+  }
+  function clockHTML(d) {
+    if (settings.use24h) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const h = d.getHours() % 12 || 12;
+    return `${h}:${pad(d.getMinutes())}<span class="ampm">${d.getHours() < 12 ? 'AM' : 'PM'}</span>`;
+  }
+  const fmtLongDate = (d) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+  /* ================= 2. Calendar data ================= */
+
+  function loadCache() {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (e) { return {}; }
+  }
+  function saveCache(cache) {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); }
+    catch (e) { console.warn('Calendar cache too big to save offline copy', e); }
+  }
+
+  async function fetchCalendar(slot) {
+    let base = settings.proxyUrl.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(base)) base = 'https://' + base; // "wall-calendar.x.workers.dev" works too
+    const res = await fetch(`${base}/cal/${slot}`, {
+      headers: { Authorization: `Bearer ${settings.accessKey.trim()}` },
+      cache: 'no-store'
+    });
+    if (res.status === 401) throw new Error('wrong access key');
+    if (res.status === 404) {
+      const msg = (await res.text().catch(() => '')).trim();
+      if (/^No CAL_/i.test(msg)) throw new Error(`the Worker has no secret named exactly CAL_${slot}`);
+      throw new Error('wrong proxy address: it should end at .workers.dev with nothing after it');
+    }
+    if (res.status === 502) {
+      const msg = (await res.text().catch(() => '')).trim();
+      const detail = /\((link \d+:.*)\)$/.exec(msg);   // the Worker's reason for each link
+      if (detail && /link 2:/.test(detail[1])) throw new Error(`every link failed (${detail[1]})`);
+      const reason = detail ? detail[1].replace(/^link 1: /, '') : msg;
+      const g = /Google returned (\d+)/.exec(reason) || /returned (\d+)/.exec(msg);
+      if (g) throw new Error(`Google rejected the link (${g[1]}): copy the “Secret address in iCal format” again`);
+      if (reason) throw new Error(`the link in Cloudflare is wrong: ${reason}`);
+      throw new Error('the Worker couldn’t reach Google');
+    }
+    if (!res.ok) throw new Error(`error ${res.status}`);
+    const text = await res.text();
+    if (!/BEGIN:VCALENDAR/.test(text)) throw new Error('not a calendar (check the link)');
+    // With several links in one secret, some may fail while others work.
+    return { text, links: res.headers.get('X-Cal-Links') || '1/1', warning: res.headers.get('X-Cal-Errors') || '' };
+  }
+
+  async function syncCalendars() {
+    if (!settings.proxyUrl.trim()) {
+      state.demo = true;
+      state.templates = settings.people.map((p, i) => DemoCalendars[i] ? ICal.parse(DemoCalendars[i]()) : []);
+      state.syncErrors = [];
+      state.lastSync = new Date();
+      render();
+      return;
+    }
+    state.demo = false;
+    const cache = loadCache();
+    const errors = [];
+    await Promise.all(settings.people.map(async (p, i) => {
+      try {
+        const r = await fetchCalendar(i + 1);
+        cache[i] = { text: r.text, at: Date.now() };
+        if (r.warning) errors.push(`${p.name || 'Calendar ' + (i + 1)}: ${r.warning}`);
+      } catch (e) {
+        errors.push(`${p.name || 'Calendar ' + (i + 1)}: ${e.message === 'Failed to fetch' ? 'can’t reach proxy' : e.message}`);
+      }
+    }));
+    saveCache(cache);
+    state.templates = settings.people.map((p, i) => (cache[i] ? ICal.parse(cache[i].text) : []));
+    state.syncErrors = errors;
+    if (Object.keys(cache).length) state.lastSync = new Date();
+    render();
+  }
+
+  // All events between two dates, tagged with whose they are, sorted for display.
+  function eventsBetween(start, end) {
+    const out = [];
+    settings.people.forEach((p, i) => {
+      if (state.hidden.has(i)) return;
+      const seen = new Set(); // the same event on two of one person's calendars shows once
+      for (const e of ICal.expand(state.templates[i] || [], start, end)) {
+        const key = `${e.uid}|${+e.start}|${e.title}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        e.person = i; e.color = p.color;
+        out.push(e);
+      }
+    });
+    out.sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start) || a.title.localeCompare(b.title));
+    return out;
+  }
+
+  /* ================= 3. Drawing ================= */
+
+  function render() {
+    document.body.classList.toggle('dark', settings.theme === 'dark');
+    document.documentElement.style.setProperty('--scale', settings.scale);
+    $$('.seg button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
+    renderLegend();
+    renderStatus();
+    if (state.view === 'month') renderMonth(); else renderWeek();
+    if (state.mode === 'wallpaper') renderWallpaperInfo();
+  }
+
+  function renderLegend() {
+    $('#legend').innerHTML = settings.people.map((p, i) =>
+      `<button class="chip ${state.hidden.has(i) ? 'off' : ''}" data-person="${i}" style="--c:${esc(p.color)}">
+         <span class="dot"></span>${esc(p.name || 'Calendar ' + (i + 1))}</button>`).join('');
+  }
+
+  function renderStatus() {
+    const el = $('#status');
+    el.classList.remove('warn');
+    if (state.demo) {
+      el.textContent = 'Showing sample events · tap ⚙︎ to connect your calendars';
+    } else if (state.syncErrors.length) {
+      el.classList.add('warn');
+      el.textContent = '⚠︎ ' + state.syncErrors.join(' · ');
+    } else if (state.lastSync) {
+      el.textContent = `Updated ${fmtTime(state.lastSync)}`;
+    } else {
+      el.textContent = 'Loading…';
+    }
+  }
+
+  function eventCard(e, day, now) {
+    const idx = state.rendered.push(e) - 1;
+    let time = '';
+    if (!e.allDay) {
+      if (e.start < day) time = `until ${fmtTime(e.end)}`;
+      else time = fmtTime(e.start);
+    }
+    const done = !e.allDay && e.end < now ? ' done' : '';
+    return `<div class="ev ${e.allDay ? 'allday' : ''}${done}" data-ev="${idx}" style="--c:${esc(e.color)}">
+      ${time ? `<div class="ev-time">${time}</div>` : ''}
+      <div class="ev-title">${esc(e.title)}</div></div>`;
+  }
+
+  function renderWeek() {
+    state.rendered = [];
+    const start = weekStartOf(state.anchor);
+    const end = addDays(start, 7);
+    const all = eventsBetween(start, end);
+    const now = new Date();
+    const today = startOfDay(now);
+    const last = addDays(start, 6);
+    const sameMonth = start.getMonth() === last.getMonth();
+    $('#range-label').textContent = sameMonth
+      ? start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+      : `${start.toLocaleDateString(undefined, { month: 'short' })} – ${last.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}`;
+
+    let html = '<div class="week">';
+    for (let i = 0; i < 7; i++) {
+      const day = addDays(start, i), next = addDays(day, 1);
+      const evs = all.filter(e => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
+      const cls = sameDay(day, today) ? 'today' : (day < today ? 'past' : '');
+      html += `<div class="day ${cls}">
+        <div class="day-head"><span class="dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dnum">${day.getDate()}</span></div>
+        <div class="day-events">${evs.length ? evs.map(e => eventCard(e, day, now)).join('') : '<div class="day-empty">—</div>'}</div>
+      </div>`;
+    }
+    $('#cal').innerHTML = html + '</div>';
+  }
+
+  function renderMonth() {
+    state.rendered = [];
+    const first = new Date(state.anchor.getFullYear(), state.anchor.getMonth(), 1);
+    const gridStart = weekStartOf(first);
+    const lastOfMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+    const weeks = Math.ceil(((lastOfMonth - gridStart) / 86400000 + 1) / 7);
+    const gridEnd = addDays(gridStart, weeks * 7);
+    const all = eventsBetween(gridStart, gridEnd);
+    const today = startOfDay(new Date());
+    $('#range-label').textContent = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+    let html = '<div class="month"><div class="month-dows">';
+    for (let i = 0; i < 7; i++) html += `<div>${addDays(gridStart, i).toLocaleDateString(undefined, { weekday: 'short' })}</div>`;
+    html += `</div><div class="month-grid" style="grid-template-rows: repeat(${weeks}, 1fr)">`;
+    const maxShown = weeks > 5 ? 3 : 4;
+    for (let i = 0; i < weeks * 7; i++) {
+      const day = addDays(gridStart, i), next = addDays(day, 1);
+      const evs = all.filter(e => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
+      const cls = [day.getMonth() !== first.getMonth() ? 'other' : '', sameDay(day, today) ? 'today' : ''].join(' ');
+      html += `<div class="mcell ${cls}" data-day="${day.getTime()}"><div class="mnum">${day.getDate()}</div>`;
+      evs.slice(0, maxShown).forEach(e => {
+        html += e.allDay
+          ? `<div class="mev allday" style="--c:${esc(e.color)}">${esc(e.title)}</div>`
+          : `<div class="mev" style="--c:${esc(e.color)}"><span class="mdot"></span>${e.start >= day ? fmtTime(e.start) + ' ' : ''}${esc(e.title)}</div>`;
+      });
+      if (evs.length > maxShown) html += `<div class="mmore">+${evs.length - maxShown} more</div>`;
+      html += '</div>';
+    }
+    $('#cal').innerHTML = html + '</div></div>';
+  }
+
+  function openEvent(e) {
+    const p = settings.people[e.person] || {};
+    let when;
+    if (e.allDay) {
+      const lastDay = addDays(e.end, -1);
+      when = sameDay(e.start, lastDay) ? `${fmtLongDate(e.start)} · All day` : `${fmtLongDate(e.start)} – ${fmtLongDate(lastDay)}`;
+    } else {
+      when = sameDay(e.start, e.end) || +e.start === +e.end
+        ? `${fmtLongDate(e.start)} · ${fmtTime(e.start)}${+e.end > +e.start ? ' – ' + fmtTime(e.end) : ''}`
+        : `${fmtLongDate(e.start)} ${fmtTime(e.start)} – ${fmtLongDate(e.end)} ${fmtTime(e.end)}`;
+    }
+    $('#modal-body').innerHTML = `
+      <div class="m-person" style="--c:${esc(e.color)}"><span class="dot"></span>${esc(p.name || '')}</div>
+      <h3>${esc(e.title)}</h3>
+      <div class="m-when">${when}</div>
+      ${e.location ? `<div class="m-where">📍 ${esc(e.location)}</div>` : ''}
+      ${e.description ? `<div class="m-desc">${esc(e.description.slice(0, 1200))}</div>` : ''}`;
+    $('#modal').classList.remove('hidden');
+  }
+  function closeModal() { $('#modal').classList.add('hidden'); }
+
+  function navigate(dir) {
+    if (state.view === 'month') state.anchor = new Date(state.anchor.getFullYear(), state.anchor.getMonth() + dir, 1);
+    else state.anchor = addDays(state.anchor, 7 * dir);
+    render();
+  }
+  function goToday() { state.anchor = startOfDay(new Date()); render(); }
+
+  /* ================= 4. Screen modes ================= */
+
+  function minutesOf(hhmm) { const [h, m] = (hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); }
+  function isNightTime(d = new Date()) {
+    if (!settings.nightEnabled) return false;
+    const now = d.getHours() * 60 + d.getMinutes();
+    const s = minutesOf(settings.nightStart), e = minutesOf(settings.nightEnd);
+    if (s === e) return false;
+    return s < e ? (now >= s && now < e) : (now >= s || now < e);
+  }
+
+  function desiredMode() {
+    if (state.preview) return state.preview;
+    const now = Date.now();
+    if (isNightTime() && now > state.wakeUntil) return 'night';
+    if (settings.idleMinutes > 0 && now - state.lastInteraction > settings.idleMinutes * 60000) return 'wallpaper';
+    return 'active';
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    const prev = state.mode;
+    state.mode = mode;
+    $('#wallpaper').classList.toggle('hidden', mode !== 'wallpaper');
+    $('#night').classList.toggle('hidden', mode !== 'night');
+    if (mode === 'wallpaper') {
+      closeModal();
+      startSlideshow();
+      renderWallpaperInfo();
+    } else {
+      stopSlideshow();
+    }
+    if (mode === 'night') { closeModal(); updateNightClock(); }
+    if (prev !== 'active' && mode === 'active') {
+      // Coming back from idle: jump back to this week.
+      state.view = settings.defaultView;
+      goToday();
+    }
+    updateMotionForMode();
+  }
+
+  function evaluateMode() { setMode(desiredMode()); }
+
+  // Any touch counts as activity.
+  function onUserActivity(ev) {
+    const now = Date.now();
+    const wasIdle = state.mode !== 'active';
+    state.lastInteraction = now;
+    state.preview = null;
+    if (isNightTime()) state.wakeUntil = now + settings.nightWakeSeconds * 1000;
+    if (wasIdle) {
+      // Don't let the tap that wakes the screen also press a button underneath.
+      ev.preventDefault();
+      ev.stopPropagation();
+      state.swallowClickUntil = now + 600;
+    }
+    evaluateMode();
+    requestWakeLock();
+    if (settings.motionEnabled && !Motion.running) updateMotionForMode();
+  }
+
+  // Wallpaper slideshow
+  async function loadPhotos() {
+    try {
+      const res = await fetch('photos/photos.json', { cache: 'no-store' });
+      const data = await res.json();
+      state.photos = (data.photos || []).filter(Boolean).map(name => /^https?:/.test(name) ? name : 'photos/' + name);
+      for (let i = state.photos.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.photos[i], state.photos[j]] = [state.photos[j], state.photos[i]];
+      }
+    } catch (e) {
+      state.photos = [];
+    }
+  }
+
+  function showNextPhoto() {
+    const wp = $('#wallpaper');
+    if (!state.photos.length) { wp.classList.add('no-photos'); return; }
+    wp.classList.remove('no-photos');
+    const url = state.photos[state.photoIndex % state.photos.length];
+    state.photoIndex++;
+    const img = new Image();
+    img.onload = () => {
+      const a = $('#wp-a'), b = $('#wp-b');
+      const [show, hide] = a.classList.contains('show') ? [b, a] : [a, b];
+      show.style.backgroundImage = `url("${url}")`;
+      show.classList.add('show');
+      hide.classList.remove('show');
+    };
+    img.onerror = () => { if (state.photos.length > 1) setTimeout(showNextPhoto, 500); };
+    img.src = url;
+  }
+
+  function startSlideshow() {
+    stopSlideshow();
+    showNextPhoto();
+    state.photoTimer = setInterval(showNextPhoto, Math.max(5, settings.photoSeconds) * 1000);
+  }
+  function stopSlideshow() { clearInterval(state.photoTimer); state.photoTimer = null; }
+
+  function renderWallpaperInfo() {
+    const now = new Date();
+    $('#wp-clock').innerHTML = clockHTML(now);
+    $('#wp-date').textContent = fmtLongDate(now);
+    $('#wp-weather').innerHTML = weatherText(true);
+
+    const today = startOfDay(now);
+    const upcoming = eventsBetween(today, addDays(today, 8))
+      .filter(e => e.end > now)
+      .sort((a, b) => a.start - b.start)
+      .slice(0, 4);
+    const dayName = (d) => {
+      if (sameDay(d, now) || d < today) return 'Today';
+      if (sameDay(d, addDays(today, 1))) return 'Tomorrow';
+      return d.toLocaleDateString(undefined, { weekday: 'long' });
+    };
+    $('#wp-events').innerHTML = upcoming.length
+      ? '<div class="wp-up-title">Coming up</div>' + upcoming.map(e => `
+        <div class="wp-ev" style="--c:${esc(e.color)}"><div class="bar"></div><div>
+          <div class="when">${dayName(e.start)}${e.allDay ? '' : ' · ' + fmtTime(e.start)}</div>
+          <div class="what">${esc(e.title)}</div></div></div>`).join('')
+      : '<div class="wp-up-title">Nothing coming up</div>';
+  }
+
+  function updateNightClock() {
+    const el = $('#night-clock');
+    el.innerHTML = clockHTML(new Date());
+    // Drift slightly every minute so nothing sits in exactly the same spot all night.
+    const m = new Date().getMinutes();
+    el.style.transform = `translate(${((m * 37) % 21) - 10}vw, ${((m * 53) % 21) - 10}vh)`;
+  }
+
+  // Keep the screen on (iOS 16.4+). Also set Auto-Lock to "Never" on the iPad.
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !state.wakeLock && document.visibilityState === 'visible') {
+        state.wakeLock = await navigator.wakeLock.request('screen');
+        state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+      }
+    } catch (e) { /* not available: Auto-Lock "Never" covers it */ }
+  }
+
+  /* ================= 5. Weather (Open-Meteo, free, no account) ================= */
+
+  const WEATHER = [
+    [[0], '☀️', 'Clear', '🌙'], [[1], '🌤️', 'Mostly clear', '🌙'], [[2], '⛅', 'Partly cloudy', '☁️'],
+    [[3], '☁️', 'Cloudy'], [[45, 48], '🌫️', 'Fog'], [[51, 53, 55, 56, 57], '🌦️', 'Drizzle'],
+    [[61, 63, 65, 66, 67], '🌧️', 'Rain'], [[71, 73, 75, 77], '🌨️', 'Snow'], [[80, 81, 82], '🌦️', 'Showers'],
+    [[85, 86], '🌨️', 'Snow showers'], [[95, 96, 99], '⛈️', 'Thunderstorms']
+  ];
+  function weatherInfo(code, isDay = 1) {
+    const w = WEATHER.find(x => x[0].includes(code)) || [[], '🌡️', ''];
+    return { icon: !isDay && w[3] ? w[3] : w[1], label: w[2] };
+  }
+
+  async function updateWeather() {
+    if (settings.weatherLat == null) { state.weather = null; renderWeather(); return; }
+    try {
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${settings.weatherLat}&longitude=${settings.weatherLon}` +
+        `&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+        `&temperature_unit=${settings.units}&timezone=auto&forecast_days=1`;
+      const d = await (await fetch(u)).json();
+      state.weather = {
+        temp: Math.round(d.current.temperature_2m),
+        code: d.current.weather_code,
+        isDay: d.current.is_day,
+        hi: Math.round(d.daily.temperature_2m_max[0]),
+        lo: Math.round(d.daily.temperature_2m_min[0]),
+        rain: d.daily.precipitation_probability_max ? d.daily.precipitation_probability_max[0] : null
+      };
+    } catch (e) {
+      console.warn('Weather failed', e);
+    }
+    renderWeather();
+  }
+
+  function weatherText(long) {
+    const w = state.weather;
+    if (!w) return '';
+    const { icon, label } = weatherInfo(w.code, w.isDay);
+    if (!long) return `${icon} ${w.temp}° <small>${w.hi}° / ${w.lo}°</small>`;
+    const rain = w.rain != null && w.rain >= 20 ? ` · ${w.rain}% chance of rain` : '';
+    return `${icon} ${w.temp}° ${label} · H ${w.hi}° L ${w.lo}°${rain}`;
+  }
+  function renderWeather() {
+    $('#weather-mini').innerHTML = weatherText(false);
+    if (state.mode === 'wallpaper') $('#wp-weather').innerHTML = weatherText(true);
+  }
+
+  /* ================= 6. Motion wake (camera, processed on this iPad only) ================= */
+
+  const SENS = { low: 0.12, medium: 0.05, high: 0.02 };
+  const Motion = {
+    running: false, stream: null, timer: null, prev: null, hits: 0, level: 0, error: '',
+    async start() {
+      if (this.running) return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser can’t use the camera');
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 10 } },
+        audio: false
+      });
+      const v = $('#cam');
+      v.srcObject = this.stream;
+      try { await v.play(); } catch (e) { /* autoplay with muted+playsinline normally works */ }
+      this.canvas = document.createElement('canvas');
+      this.canvas.width = 48; this.canvas.height = 36;
+      this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+      this.prev = null; this.hits = 0;
+      this.running = true;
+      this.error = '';
+      this.timer = setInterval(() => this.check(), 500);
+    },
+    stop() {
+      clearInterval(this.timer);
+      if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+      this.stream = null; this.running = false; this.prev = null; this.level = 0;
+      $('#cam').srcObject = null;
+      updateMeter();
+    },
+    // Compare a tiny 48×36 grayscale snapshot with the previous one.
+    check() {
+      const v = $('#cam');
+      if (v.readyState < 2) return;
+      this.ctx.drawImage(v, 0, 0, 48, 36);
+      const px = this.ctx.getImageData(0, 0, 48, 36).data;
+      const gray = new Uint8Array(48 * 36);
+      for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 3 + px[i * 4 + 1] * 6 + px[i * 4 + 2]) / 10;
+      if (this.prev) {
+        let changed = 0;
+        for (let i = 0; i < gray.length; i++) if (Math.abs(gray[i] - this.prev[i]) > 25) changed++;
+        this.level = changed / gray.length;
+        const threshold = SENS[settingsForMeter().motionSensitivity] || SENS.medium;
+        if (this.level > threshold) {
+          if (++this.hits >= 2) { this.hits = 0; onMotion(); }
+        } else this.hits = 0;
+      }
+      this.prev = gray;
+      updateMeter();
+    }
+  };
+
+  function onMotion() {
+    const now = Date.now();
+    if (state.mode === 'wallpaper') {
+      state.lastInteraction = now;
+      state.preview = null;
+      evaluateMode();
+    } else if (state.mode === 'night' && settings.motionAtNight) {
+      state.lastInteraction = now;
+      state.wakeUntil = now + settings.nightWakeSeconds * 1000;
+      state.preview = null;
+      evaluateMode();
+    } else if (state.mode === 'active') {
+      state.lastInteraction = now; // someone's there: don't go idle yet
+    }
+    flashMeter();
+  }
+
+  async function updateMotionForMode() {
+    const settingsOpen = !$('#settings').classList.contains('hidden');
+    const s = settingsForMeter();
+    const want = s.motionEnabled && (settingsOpen || state.mode !== 'night' || s.motionAtNight);
+    if (want && !Motion.running) {
+      try { await Motion.start(); }
+      catch (e) { Motion.error = e.name === 'NotAllowedError' ? 'Camera permission was denied' : (e.message || 'Camera unavailable'); }
+    } else if (!want && Motion.running) {
+      Motion.stop();
+    }
+    updateMeter();
+  }
+
+  /* ================= 7. Settings screen ================= */
+
+  let draft = null; // edited copy of settings while the screen is open
+  const settingsForMeter = () => draft || settings;
+
+  function openSettings() {
+    draft = JSON.parse(JSON.stringify(settings));
+    fillSettingsForm();
+    $('#settings').classList.remove('hidden');
+    $('#s-test-result').textContent = '';
+    $('#s-city-result').textContent = settings.weatherPlace ? `Using: ${settings.weatherPlace}` : 'No city set yet.';
+    updateMotionForMode();
+  }
+
+  function closeSettings() {
+    draft = null;
+    $('#settings').classList.add('hidden');
+    updateMotionForMode();
+  }
+
+  function fillSettingsForm() {
+    $('#s-proxy').value = draft.proxyUrl;
+    $('#s-key').value = draft.accessKey;
+    $('#s-theme').value = draft.theme;
+    $('#s-scale').value = draft.scale;
+    $('#s-view').value = draft.defaultView;
+    $('#s-weekstart').value = String(draft.weekStart);
+    $('#s-24h').checked = draft.use24h;
+    $('#s-idle').value = String(draft.idleMinutes);
+    $('#s-photosec').value = String(draft.photoSeconds);
+    $('#s-night').checked = draft.nightEnabled;
+    $('#s-night-start').value = draft.nightStart;
+    $('#s-night-end').value = draft.nightEnd;
+    $('#s-night-wake').value = String(draft.nightWakeSeconds);
+    $('#s-motion').checked = draft.motionEnabled;
+    $('#s-motion-sens').value = draft.motionSensitivity;
+    $('#s-motion-night').checked = draft.motionAtNight;
+    $('#s-city').value = draft.weatherPlace;
+    $('#s-units').value = draft.units;
+    renderPeopleEditor();
+  }
+
+  function renderPeopleEditor() {
+    $('#s-people').innerHTML = draft.people.map((p, i) => `
+      <div class="person" data-i="${i}">
+        <span class="slot">${i + 1}</span>
+        <input type="text" class="p-name" value="${esc(p.name)}" placeholder="Name">
+        <input type="color" class="p-color" value="${esc(p.color)}">
+        <span class="hint">CAL_${i + 1}</span>
+        ${draft.people.length > 1 ? `<button class="rm" data-rm="${i}" aria-label="Remove">✕</button>` : '<span></span>'}
+      </div>`).join('');
+  }
+
+  function readSettingsForm() {
+    draft.proxyUrl = $('#s-proxy').value.trim();
+    draft.accessKey = $('#s-key').value.trim();
+    $$('#s-people .person').forEach((row, i) => {
+      draft.people[i].name = row.querySelector('.p-name').value.trim();
+      draft.people[i].color = row.querySelector('.p-color').value;
+    });
+    draft.theme = $('#s-theme').value;
+    draft.scale = $('#s-scale').value;
+    draft.defaultView = $('#s-view').value;
+    draft.weekStart = Number($('#s-weekstart').value);
+    draft.use24h = $('#s-24h').checked;
+    draft.idleMinutes = Number($('#s-idle').value);
+    draft.photoSeconds = Number($('#s-photosec').value);
+    draft.nightEnabled = $('#s-night').checked;
+    draft.nightStart = $('#s-night-start').value || '22:00';
+    draft.nightEnd = $('#s-night-end').value || '06:00';
+    draft.nightWakeSeconds = Number($('#s-night-wake').value);
+    draft.motionEnabled = $('#s-motion').checked;
+    draft.motionSensitivity = $('#s-motion-sens').value;
+    draft.motionAtNight = $('#s-motion-night').checked;
+    draft.units = $('#s-units').value;
+  }
+
+  async function saveSettingsScreen() {
+    readSettingsForm();
+    const cityTyped = $('#s-city').value.trim();
+    if (cityTyped && cityTyped !== draft.weatherPlace) await findCity(); // user typed but didn't press Find
+    if (!cityTyped) { draft.weatherPlace = ''; draft.weatherLat = null; draft.weatherLon = null; }
+    const calendarsChanged = draft.proxyUrl !== settings.proxyUrl || draft.accessKey !== settings.accessKey || draft.people.length !== settings.people.length;
+    settings = draft;
+    saveSettings();
+    closeSettings();
+    state.view = settings.defaultView;
+    state.hidden.clear();
+    render();
+    updateWeather();
+    if (calendarsChanged) { localStorage.removeItem(CACHE_KEY); syncCalendars(); }
+    restartRefreshTimer();
+  }
+
+  async function testConnection() {
+    readSettingsForm();
+    const out = $('#s-test-result');
+    if (!draft.proxyUrl) { out.textContent = 'Enter your proxy address first (or leave it empty to use sample events).'; return; }
+    out.textContent = 'Testing…';
+    const saved = settings;
+    settings = draft; // fetchCalendar reads from settings
+    const lines = [];
+    for (let i = 0; i < draft.people.length; i++) {
+      const name = draft.people[i].name || `Calendar ${i + 1}`;
+      try {
+        const r = await fetchCalendar(i + 1);
+        const n = ICal.parse(r.text).length;
+        const [ok, total] = r.links.split('/');
+        const linkInfo = total !== '1' ? `, ${ok} of ${total} links working` : '';
+        lines.push(`${r.warning ? '⚠️' : '✅'} ${name}: connected (${n} events${linkInfo})${r.warning ? ' · ' + r.warning : ''}`);
+      } catch (e) {
+        lines.push(`❌ ${name}: ${e.message === 'Failed to fetch' ? 'can’t reach the proxy (check the address)' : e.message}`);
+      }
+    }
+    settings = saved;
+    out.innerHTML = lines.map(esc).join('<br>');
+  }
+
+  async function findCity() {
+    const q = $('#s-city').value.trim();
+    const out = $('#s-city-result');
+    if (!q) return;
+    out.textContent = 'Searching…';
+    try {
+      const name = q.split(',')[0].trim();
+      const d = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=5&language=en&format=json`)).json();
+      const hits = d.results || [];
+      if (!hits.length) { out.textContent = 'City not found. Try just the city name.'; return; }
+      // If they typed "Portland, Maine", prefer the match whose region/country fits.
+      const extra = q.split(',').slice(1).join(' ').trim().toLowerCase();
+      const r = (extra && hits.find(h => `${h.admin1 || ''} ${h.country || ''} ${h.country_code || ''}`.toLowerCase().includes(extra))) || hits[0];
+      const label = [r.name, r.admin1, r.country_code].filter(Boolean).join(', ');
+      draft.weatherPlace = label;
+      draft.weatherLat = r.latitude;
+      draft.weatherLon = r.longitude;
+      $('#s-city').value = label;
+      out.textContent = `Found: ${label}`;
+    } catch (e) {
+      out.textContent = 'Couldn’t search right now. Check the internet connection.';
+    }
+  }
+
+  function updateMeter() {
+    const s = settingsForMeter();
+    const fill = $('#s-meter-fill'), thr = $('#s-meter-thr'), status = $('#s-motion-status');
+    if (!fill) return;
+    // Show the level on a scale where 25% change fills the bar.
+    fill.style.width = Math.min(100, (Motion.level / 0.25) * 100) + '%';
+    thr.style.left = Math.min(100, ((SENS[s.motionSensitivity] || SENS.medium) / 0.25) * 100) + '%';
+    if (Motion.error) status.textContent = '⚠︎ ' + Motion.error;
+    else if (Motion.running) status.textContent = 'Camera on: wave your hand to test';
+    else status.textContent = s.motionEnabled ? 'Starting camera…' : 'Off';
+  }
+  let flashTimer = null;
+  function flashMeter() {
+    const st = $('#s-motion-status');
+    if ($('#settings').classList.contains('hidden')) return;
+    st.textContent = '👋 Motion detected!';
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(updateMeter, 1200);
+  }
+
+  /* ================= 8. Start-up & wiring ================= */
+
+  let refreshTimer = null;
+  function restartRefreshTimer() {
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(syncCalendars, Math.max(2, settings.refreshMinutes) * 60000);
+  }
+
+  function tick() {
+    const now = new Date();
+    $('#clock').innerHTML = clockHTML(now);
+    $('#today-label').textContent = fmtLongDate(now);
+    if (state.mode === 'wallpaper') { $('#wp-clock').innerHTML = clockHTML(now); }
+    if (state.mode === 'night' && now.getSeconds() === 0) updateNightClock();
+    if (state.mode === 'night') $('#night-clock').innerHTML = clockHTML(now);
+    // New day: redraw so "today" moves.
+    if (now.toDateString() !== state.lastDay) {
+      state.lastDay = now.toDateString();
+      if (state.mode !== 'active') state.anchor = startOfDay(now);
+      render();
+    }
+    if (now.getSeconds() % 5 === 0) evaluateMode();
+    if (now.getSeconds() === 0 && state.mode === 'wallpaper') renderWallpaperInfo();
+  }
+
+  function wire() {
+    // Activity tracking runs first (capture phase) so it can catch taps on overlays.
+    document.addEventListener('pointerdown', onUserActivity, true);
+    document.addEventListener('click', (e) => {
+      if (Date.now() < state.swallowClickUntil) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
+
+    $('#prev').onclick = () => navigate(-1);
+    $('#next').onclick = () => navigate(1);
+    $('#today-btn').onclick = goToday;
+    $$('.seg button').forEach(b => b.onclick = () => { state.view = b.dataset.view; render(); });
+    $('#settings-btn').onclick = openSettings;
+
+    $('#legend').onclick = (e) => {
+      const chip = e.target.closest('[data-person]');
+      if (!chip) return;
+      const i = Number(chip.dataset.person);
+      state.hidden.has(i) ? state.hidden.delete(i) : state.hidden.add(i);
+      render();
+    };
+
+    $('#cal').onclick = (e) => {
+      const card = e.target.closest('[data-ev]');
+      if (card) { openEvent(state.rendered[Number(card.dataset.ev)]); return; }
+      const cell = e.target.closest('[data-day]');
+      if (cell) { state.anchor = new Date(Number(cell.dataset.day)); state.view = 'week'; render(); }
+    };
+
+    // Swipe left/right to change week or month.
+    let sx = null, sy = null;
+    $('#cal').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    $('#cal').addEventListener('touchend', (e) => {
+      if (sx == null) return;
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 1.5) navigate(dx < 0 ? 1 : -1);
+      sx = null;
+    }, { passive: true });
+
+    $('#modal-close').onclick = closeModal;
+    $('#modal').onclick = (e) => { if (e.target.id === 'modal') closeModal(); };
+
+    // Settings screen
+    $('#s-cancel').onclick = closeSettings;
+    $('#s-save').onclick = saveSettingsScreen;
+    $('#s-test').onclick = testConnection;
+    $('#s-city-find').onclick = findCity;
+    $('#s-add-person').onclick = () => {
+      readSettingsForm();
+      const n = draft.people.length;
+      draft.people.push({ name: '', color: DEFAULT_COLORS[n % DEFAULT_COLORS.length] });
+      renderPeopleEditor();
+    };
+    $('#s-people').onclick = (e) => {
+      const rm = e.target.closest('[data-rm]');
+      if (!rm) return;
+      readSettingsForm();
+      draft.people.splice(Number(rm.dataset.rm), 1);
+      renderPeopleEditor();
+    };
+    $('#s-motion').onchange = () => { readSettingsForm(); Motion.error = ''; updateMotionForMode(); };
+    $('#s-motion-sens').onchange = () => { readSettingsForm(); updateMeter(); };
+    $('#s-preview-wp').onclick = () => { closeSettings(); setTimeout(() => { state.preview = 'wallpaper'; evaluateMode(); }, 50); };
+    $('#s-preview-night').onclick = () => { closeSettings(); setTimeout(() => { state.preview = 'night'; evaluateMode(); }, 50); };
+    $('#s-reload').onclick = () => location.reload();
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); }
+    });
+  }
+
+  async function init() {
+    wire();
+    render();
+    tick();
+    setInterval(tick, 1000);
+    await loadPhotos();
+    syncCalendars();
+    updateWeather();
+    setInterval(updateWeather, 30 * 60000);
+    restartRefreshTimer();
+    requestWakeLock();
+    updateMotionForMode();
+  }
+
+  init();
+})();

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Family Calendar</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <!-- These make it run full screen when added to the iPad's Home Screen -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Calendar">
+  <meta name="theme-color" content="#000000">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ===== Main calendar screen ===== -->
+<div id="app">
+  <header class="topbar">
+    <div class="clock-block">
+      <div id="clock" class="clock"></div>
+      <div id="today-label" class="today-label"></div>
+    </div>
+    <div class="nav-block">
+      <button id="prev" class="icon-btn" aria-label="Previous">‹</button>
+      <div id="range-label" class="range-label"></div>
+      <button id="next" class="icon-btn" aria-label="Next">›</button>
+      <button id="today-btn" class="pill-btn">Today</button>
+    </div>
+    <div class="right-block">
+      <div id="weather-mini" class="weather-mini"></div>
+      <div class="seg" role="tablist">
+        <button data-view="week">Week</button>
+        <button data-view="month">Month</button>
+      </div>
+      <button id="settings-btn" class="icon-btn" aria-label="Settings">⚙︎</button>
+    </div>
+  </header>
+  <div class="subbar">
+    <div id="legend" class="legend"></div>
+    <div id="status" class="status"></div>
+  </div>
+  <main id="cal" class="cal"></main>
+</div>
+
+<!-- ===== Idle wallpaper ===== -->
+<div id="wallpaper" class="overlay wallpaper hidden">
+  <div class="wp-img" id="wp-a"></div>
+  <div class="wp-img" id="wp-b"></div>
+  <div class="wp-scrim"></div>
+  <div class="wp-content">
+    <div class="wp-left">
+      <div id="wp-clock" class="wp-clock"></div>
+      <div id="wp-date" class="wp-date"></div>
+      <div id="wp-weather" class="wp-weather"></div>
+    </div>
+    <div class="wp-right">
+      <div id="wp-events" class="wp-events"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Night mode ===== -->
+<div id="night" class="overlay night hidden">
+  <div id="night-clock" class="night-clock"></div>
+</div>
+
+<!-- ===== Event details popup ===== -->
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div id="modal-body"></div>
+    <button id="modal-close" class="pill-btn wide">Close</button>
+  </div>
+</div>
+
+<!-- ===== Settings ===== -->
+<div id="settings" class="settings hidden">
+  <div class="settings-head">
+    <button id="s-cancel" class="pill-btn">Cancel</button>
+    <h1>Settings</h1>
+    <button id="s-save" class="pill-btn primary">Save</button>
+  </div>
+  <div class="settings-body">
+
+    <section>
+      <h2>Calendars</h2>
+      <p class="hint">Leave the proxy address empty to see sample events. Your private calendar links live only in your Cloudflare Worker, never in this app.</p>
+      <label>Proxy address (your Cloudflare Worker)
+        <input id="s-proxy" type="url" placeholder="https://wall-calendar.yourname.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <label>Access key (the ACCESS_KEY you set in Cloudflare)
+        <input id="s-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <div id="s-people" class="people"></div>
+      <div class="row">
+        <button id="s-add-person" class="pill-btn">+ Add calendar</button>
+        <button id="s-test" class="pill-btn">Test connection</button>
+      </div>
+      <div id="s-test-result" class="hint"></div>
+    </section>
+
+    <section>
+      <h2>Display</h2>
+      <div class="grid2">
+        <label>Theme
+          <select id="s-theme"><option value="light">Light</option><option value="dark">Dark</option></select>
+        </label>
+        <label>Text size
+          <select id="s-scale"><option value="1">Normal</option><option value="1.15">Large</option><option value="1.3">Extra large</option></select>
+        </label>
+        <label>Start in
+          <select id="s-view"><option value="week">Week view</option><option value="month">Month view</option></select>
+        </label>
+        <label>Week starts on
+          <select id="s-weekstart"><option value="0">Sunday</option><option value="1">Monday</option></select>
+        </label>
+      </div>
+      <label class="check"><input id="s-24h" type="checkbox"> 24-hour clock</label>
+    </section>
+
+    <section>
+      <h2>Wallpaper mode</h2>
+      <div class="grid2">
+        <label>Show wallpaper after
+          <select id="s-idle">
+            <option value="1">1 minute</option><option value="2">2 minutes</option><option value="3">3 minutes</option>
+            <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option>
+            <option value="0">Never</option>
+          </select>
+        </label>
+        <label>Change photo every
+          <select id="s-photosec">
+            <option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option>
+            <option value="300">5 minutes</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">Photos come from the <code>photos</code> folder (listed in <code>photos/photos.json</code>).</p>
+      <button id="s-preview-wp" class="pill-btn">Preview wallpaper</button>
+    </section>
+
+    <section>
+      <h2>Night mode</h2>
+      <label class="check"><input id="s-night" type="checkbox"> Turn on night mode</label>
+      <div class="grid2">
+        <label>From <input id="s-night-start" type="time"></label>
+        <label>Until <input id="s-night-end" type="time"></label>
+        <label>A tap wakes it for
+          <select id="s-night-wake">
+            <option value="30">30 seconds</option><option value="60">1 minute</option>
+            <option value="120">2 minutes</option><option value="300">5 minutes</option>
+          </select>
+        </label>
+      </div>
+      <button id="s-preview-night" class="pill-btn">Preview night mode</button>
+    </section>
+
+    <section>
+      <h2>Motion wake (camera)</h2>
+      <p class="hint">Uses the front camera to notice movement and wake the screen. Everything is processed on the iPad: nothing is recorded, saved or sent anywhere.</p>
+      <label class="check"><input id="s-motion" type="checkbox"> Wake from wallpaper when someone walks by</label>
+      <div class="grid2">
+        <label>Sensitivity
+          <select id="s-motion-sens"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+        </label>
+      </div>
+      <label class="check"><input id="s-motion-night" type="checkbox"> Also wake during night mode</label>
+      <div class="meter-row">
+        <div class="meter"><div id="s-meter-fill" class="meter-fill"></div><div id="s-meter-thr" class="meter-thr"></div></div>
+        <span id="s-motion-status" class="hint"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Weather</h2>
+      <div class="row">
+        <input id="s-city" type="text" placeholder="Your city, e.g. Denver" autocomplete="off">
+        <button id="s-city-find" class="pill-btn">Find</button>
+      </div>
+      <div id="s-city-result" class="hint"></div>
+      <div class="grid2">
+        <label>Units
+          <select id="s-units"><option value="fahrenheit">°F</option><option value="celsius">°C</option></select>
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>App</h2>
+      <div class="row">
+        <button id="s-reload" class="pill-btn">Reload app</button>
+      </div>
+      <p class="hint">Use “Reload app” after you upload a new version to GitHub.</p>
+    </section>
+  </div>
+</div>
+
+<!-- Hidden camera feed for motion wake (never shown, never recorded) -->
+<video id="cam" playsinline muted autoplay></video>
+
+<script src="js/ical.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
