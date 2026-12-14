@@ -1,0 +1,175 @@
+/*
+ * Cloudflare Worker: a tiny private "middleman" for your calendars.
+ *
+ * Why it's needed:
+ *   - Browsers block a web page from reading Google Calendar feeds directly (a rule called CORS).
+ *     This Worker fetches the feed for the page and adds the headers browsers need.
+ *   - Your private calendar links are stored as secrets in Cloudflare, not in your public website code.
+ *
+ * Secrets / variables to add in Cloudflare (Worker → Settings → Variables and Secrets):
+ *   CAL_1            (Secret) private iCal link(s) for person 1 (you)
+ *   CAL_2            (Secret) private iCal link(s) for person 2 (your fiancé)
+ *   CAL_3 …          (Secret, optional) more people or a shared "Family" calendar
+ *   ACCESS_KEY       (Secret) any long random password; type the same thing into the app's Settings
+ *   ALLOWED_ORIGINS  (Text, optional) your site address, e.g. https://yourname.github.io
+ *
+ * Binding for sticky notes (Worker → Settings → Bindings → Add → D1 database):
+ *   DB               a free D1 database; the notes table is created automatically
+ *
+ * Several calendars for one person? Put all their links in the same secret, separated by commas:
+ *   https://calendar.google.com/…/basic.ics, https://calendar.google.com/…/basic.ics
+ * They're combined into one calendar and shown in that person's color.
+ *
+ * The app asks for:  GET https://<your-worker>.workers.dev/cal/1   (with the access key)
+ *                    GET /notes, PUT /notes/<id>                    (sticky notes)
+ */
+
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get('Origin') || '';
+    const allowed = (env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
+    const cors = {
+      'Access-Control-Allow-Origin': allowed.includes('*') ? '*' : (allowed.includes(origin) ? origin : allowed[0]),
+      'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Expose-Headers': 'X-Cal-Links, X-Cal-Errors',
+      'Access-Control-Max-Age': '86400',
+      'Vary': 'Origin'
+    };
+    const reply = (body, status, extra = {}) =>
+      new Response(body, { status, headers: { ...cors, 'Cache-Control': 'no-store', ...extra } });
+
+    // Browsers send this "may I?" check before the real request.
+    if (request.method === 'OPTIONS') return reply(null, 204);
+    const url = new URL(request.url);
+    const isNotes = url.pathname === '/notes' || url.pathname.startsWith('/notes/');
+    if (request.method !== 'GET' && !(isNotes && request.method === 'PUT')) return reply('Method not allowed', 405);
+
+    if (url.pathname === '/' || url.pathname === '') {
+      return reply('Wall calendar proxy is running ✅', 200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+
+    // Check the access key so strangers can't read your calendars through this Worker.
+    if (!env.ACCESS_KEY) return reply('ACCESS_KEY is not set in Cloudflare', 500);
+    const auth = request.headers.get('Authorization') || '';
+    if (!safeEqual(auth, `Bearer ${env.ACCESS_KEY}`)) return reply('Unauthorized', 401);
+
+    if (isNotes) return handleNotes(request, env, url, reply);
+
+    const m = url.pathname.match(/^\/cal\/(\d{1,2})$/);
+    if (!m) return reply('Not found', 404);
+    const secret = env[`CAL_${m[1]}`];
+    if (!secret) return reply(`No CAL_${m[1]} secret set`, 404);
+
+    // One or more links, separated by commas, spaces or new lines.
+    const links = secret.split(/[\s,]+/).map(cleanLink).filter(Boolean);
+    if (!links.length) return reply(`CAL_${m[1]} is empty`, 404);
+
+    const results = await Promise.all(links.map(fetchCalendar));
+    const good = results.filter(r => r.ok);
+    const errors = results.map((r, i) => (r.ok ? null : `link ${i + 1}: ${r.error}`)).filter(Boolean);
+
+    if (!good.length) return reply(`Calendar returned ${results[0].status || 'an error'} (${errors.join('; ')})`, 502);
+
+    const headers = {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'X-Cal-Links': `${good.length}/${links.length}`
+    };
+    if (errors.length) headers['X-Cal-Errors'] = errors.join('; ');
+    return reply(combine(good.map(r => r.text)), 200, headers);
+  }
+};
+
+// Tidy up common paste mistakes: quotes, <brackets>, webcal://, a missing https://
+function cleanLink(raw) {
+  let s = raw.trim().replace(/^["'<(]+|["'>),;]+$/g, '');
+  if (!s) return '';
+  s = s.replace(/^webcals?:\/\//i, 'https://');
+  if (!/^https?:\/\//i.test(s) && /^[\w.-]+\.[a-z]{2,}\//i.test(s)) s = 'https://' + s;
+  return s;
+}
+
+async function fetchCalendar(link) {
+  let url;
+  try { url = new URL(link); } catch (e) { url = null; }
+  if (!url || !/^https?:$/.test(url.protocol)) {
+    return { ok: false, status: 0, error: /@/.test(link) && !/\//.test(link)
+      ? 'that’s a Calendar ID, not the secret link'
+      : 'not a web address (it should start with https://)' };
+  }
+  try {
+    const res = await fetch(link, {
+      headers: { 'User-Agent': 'wall-calendar-proxy/1.1', 'Accept': 'text/calendar' },
+      cf: { cacheTtl: 120 }
+    });
+    if (!res.ok) return { ok: false, status: res.status, error: `Google returned ${res.status}` };
+    const text = await res.text();
+    if (!/BEGIN:VCALENDAR/.test(text)) return { ok: false, status: 0, error: 'not a calendar link' };
+    return { ok: true, text };
+  } catch (e) {
+    return { ok: false, status: 0, error: 'could not reach it' };
+  }
+}
+
+// Merge several calendars into one: keep everything between BEGIN:VCALENDAR and END:VCALENDAR.
+function combine(texts) {
+  if (texts.length === 1) return texts[0];
+  const inner = texts.map(t => {
+    const start = t.indexOf('BEGIN:VCALENDAR');
+    const end = t.lastIndexOf('END:VCALENDAR');
+    return t.slice(start + 'BEGIN:VCALENDAR'.length, end).trim();
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Wall Calendar//Combined//EN', ...inner, 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/* ---------- Sticky notes (stored in a free Cloudflare D1 database bound as DB) ---------- */
+
+let notesTableReady = false;
+
+async function handleNotes(request, env, url, reply) {
+  const json = { 'Content-Type': 'application/json; charset=utf-8' };
+  if (!env.DB) return reply(JSON.stringify({ error: 'Notes database (DB) is not set up' }), 501, json);
+
+  if (!notesTableReady) {
+    await env.DB.prepare(
+      'CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)'
+    ).run();
+    notesTableReady = true;
+  }
+
+  // List every note (plus recent deletions, so other devices hear about them).
+  if (request.method === 'GET' && url.pathname === '/notes') {
+    const since = Date.now() - 60 * 86400000;
+    const { results } = await env.DB.prepare('SELECT data FROM notes WHERE deleted = 0 OR updated_at > ?').bind(since).all();
+    return reply(JSON.stringify({ notes: results.map(r => JSON.parse(r.data)) }), 200, json);
+  }
+
+  // Save one note. The newest version wins if two devices edit the same note.
+  const m = url.pathname.match(/^\/notes\/([A-Za-z0-9_-]{1,40})$/);
+  if (request.method === 'PUT' && m) {
+    const body = await request.text();
+    if (body.length > 1000000) return reply('Note is too big', 413);
+    let note;
+    try { note = JSON.parse(body); } catch (e) { return reply('Not a valid note', 400); }
+    if (!note || note.id !== m[1]) return reply('Note id doesn’t match', 400);
+    note.updatedAt = Number(note.updatedAt) || Date.now();
+    await env.DB.prepare(
+      `INSERT INTO notes (id, data, updated_at, deleted) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, deleted = excluded.deleted
+       WHERE excluded.updated_at >= notes.updated_at`
+    ).bind(note.id, JSON.stringify(note), note.updatedAt, note.deleted ? 1 : 0).run();
+    // Tidy up deletions older than 60 days.
+    await env.DB.prepare('DELETE FROM notes WHERE deleted = 1 AND updated_at < ?').bind(Date.now() - 60 * 86400000).run();
+    return reply(JSON.stringify({ ok: true }), 200, json);
+  }
+
+  return reply('Not found', 404);
+}
+
+// Compare two strings without leaking how many characters matched.
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
