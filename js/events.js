@@ -49,7 +49,7 @@
       if (!base) { this.slots = []; return Promise.resolve([]); }
       this.loading = fetch(base + '/gcal', { headers: this.auth() })
         .then(r => (r.ok ? r.json() : { slots: [] }))
-        .then(d => { const before = this.slots.join(); this.slots = (d.slots || []).map(Number); if (before !== this.slots.join()) host.onChange(); return this.slots; })
+        .then(d => { const before = this.slots.join(); this.slots = (d.slots || []).map(Number); this.keySet = d.keySet; this.workerKnows = 'keySet' in d; if (before !== this.slots.join()) host.onChange(); return this.slots; })
         .catch(() => this.slots);
       return this.loading;
     },

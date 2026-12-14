@@ -131,9 +131,15 @@ async function handleGcal(n, request, env, reply) {
       repeat: ['weekly', 'yearly'].includes(e.repeat) ? e.repeat : 'none'
     };
   }
-  let res;
+  let res, where = target;
   try {
-    res = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out), redirect: 'follow' });
+    // Apps Script answers a POST with a redirect to where the result waits; fetch that with GET.
+    res = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out), redirect: 'manual' });
+    for (let hops = 0; hops < 4 && res.status >= 300 && res.status < 400 && res.headers.get('Location'); hops++) {
+      where = new URL(res.headers.get('Location'), where).toString();
+      if (/^https:\/\/accounts\.google\.com\//.test(where)) return fail(GCAL_HELP.signIn);
+      res = await fetch(where, { method: 'GET', redirect: 'manual' });
+    }
   } catch (e) {
     return fail('Could not reach the Google helper script');
   }
@@ -142,10 +148,26 @@ async function handleGcal(n, request, env, reply) {
     const data = JSON.parse(answer);
     return reply(JSON.stringify({ ok: !!data.ok, error: data.error || '', uid: data.uid || '', calendar: data.calendar || '' }), 200, json);
   } catch (e) {
-    // Google sends a web page instead of an answer when the script isn't shared with "Anyone".
-    return fail(res.status === 404 ? 'Google helper not found: check the GCAL URL'
-      : 'The Google helper answered with a web page. In Apps Script, deploy it as a Web app with access for "Anyone".');
+    return fail(explainGooglePage(res.status, answer));
   }
+}
+
+// Google sent a web page instead of an answer: say what it most likely means.
+const GCAL_HELP = {
+  signIn: 'Google wants a sign-in, so the helper isn’t open to the Worker. In script.google.com: Deploy → Manage deployments → ✏️ → set “Who has access” to “Anyone” (not “Anyone with a Google account”) → Version: New version → Deploy.',
+  authorize: 'The helper hasn’t been given permission yet. In script.google.com, pick doGet in the function menu, click ▶ Run, and allow access. Then try again.',
+  notFound: 'Google can’t find the helper. Check that GCAL_ is the Web app URL from Deploy → Manage deployments (it ends in /exec), and that the deployment wasn’t archived.',
+  noPost: 'The helper is missing part of its code. Paste the whole google/calendar-helper.gs again, then Deploy → Manage deployments → ✏️ → Version: New version → Deploy.'
+};
+function explainGooglePage(status, html) {
+  const text = String(html || '');
+  if (/Script function not found: doPost/i.test(text)) return GCAL_HELP.noPost;
+  if (/Authorization is required|needs your permission|authorization required/i.test(text)) return GCAL_HELP.authorize;
+  if (/accounts\.google\.com|ServiceLogin|Sign in/i.test(text)) return GCAL_HELP.signIn;
+  if (status === 404 || /not found|unable to open the file/i.test(text)) return GCAL_HELP.notFound;
+  const title = (text.match(/<title>([^<]{0,80})<\/title>/i) || [])[1];
+  return `The Google helper answered with a web page${title ? ` (“${title.trim()}”)` : ''} (status ${status}). ` +
+    'Check the deployment: Web app, Execute as: Me, Who has access: Anyone.';
 }
 
 // Fetch one or more calendar links and send them back as one calendar.

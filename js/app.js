@@ -1917,6 +1917,20 @@
         lines.push(`❌ ${name}: ${e.message === 'Failed to fetch' ? 'can’t reach the proxy (check the address)' : e.message}`);
       }
     }
+    // Two-way Google sync: ask each person's helper script to answer.
+    const slots = await Events.Google.load();
+    if (!Events.Google.workerKnows) lines.push('ℹ️ Two-way Google sync: not available yet (paste the newest worker.js into Cloudflare and Deploy).');
+    else if (!slots.length) lines.push(Events.Google.keySet === false
+      ? 'ℹ️ Two-way Google sync: GCAL_KEY is missing in Cloudflare.' : 'ℹ️ Two-way Google sync: not set up (no GCAL_1, GCAL_2 … secrets in Cloudflare).');
+    for (const s of slots) {
+      const who = (calendars(draft).find(c => c.slot === s) || {}).name || `Calendar ${s}`;
+      try {
+        const d = await Events.Google.send(s, { action: 'ping' });
+        lines.push(`✅ Google · ${who}: can add events to “${d.calendar || 'your calendar'}”`);
+      } catch (e) {
+        lines.push(`❌ Google · ${who}: ${e.message}`);
+      }
+    }
     settings = saved;
     out.innerHTML = lines.map(esc).join('<br>');
   }

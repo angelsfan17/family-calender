@@ -201,6 +201,11 @@ Once this is set up, events you add on the wall or a phone can go **straight int
 - **To change or delete a Google event:** tap it on the wall, then **✏️ Edit or delete**. Repeating events, and events that span several days, have to be changed in Google Calendar itself.
 - It works on the phone Events page too.
 
+**If it doesn't work:** open ☰ → ⚙︎ Settings and tap **Test connection**. A line for each Google calendar says ✅ or what to fix. The most common fixes:
+- *"Google wants a sign-in"*: "Who has access" must be **Anyone**, not "Anyone with a Google account". Change it under **Deploy → Manage deployments → ✏️**, pick **Version: New version**, then **Deploy**.
+- *"hasn't been given permission"*: in script.google.com, choose **doGet** in the menu next to ▶ Run, click **Run** and allow access.
+- After any change in script.google.com, deploy a **New version**. Otherwise Google keeps running the old one.
+
 **Good to know:**
 - The helper writes to the person's **main** Google calendar. To use another of their calendars, paste its Calendar ID into `CALENDAR_ID` in the script (Google Calendar → Settings → that calendar → Integrate calendar), then **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. Do the same "new version" step any time you change the script; the URL stays the same.
 - A work or school Google account may not allow this. Personal Gmail accounts do.
