@@ -13,7 +13,7 @@
  *   ACCESS_KEY       (Secret) any long random password; type the same thing into the app's Settings
  *   ALLOWED_ORIGINS  (Text, optional) your site address, e.g. https://yourname.github.io
  *
- * Binding for sticky notes and chores (Worker → Settings → Bindings → Add → D1 database):
+ * Binding for sticky notes, chores and photos (Worker → Settings → Bindings → Add → D1 database):
  *   DB               a free D1 database; its tables are created automatically
  *
  * Several calendars for one person? Put all their links in the same secret, separated by commas:
@@ -23,6 +23,8 @@
  * The app asks for:  GET https://<your-worker>.workers.dev/cal/1   (with the access key)
  *                    GET /notes,  PUT /notes/<id>                   (sticky notes)
  *                    GET /chores, PUT /chores/<id>                  (chores, people, check-offs)
+ *                    GET /photos, PUT /photos/<id>                  (list of photos from your phones)
+ *                    GET /photo-data/<id>, PUT /photo-data/<id>     (the pictures themselves)
  */
 
 export default {
@@ -43,9 +45,10 @@ export default {
     // Browsers send this "may I?" check before the real request.
     if (request.method === 'OPTIONS') return reply(null, 204);
     const url = new URL(request.url);
-    const storeMatch = url.pathname.match(/^\/(notes|chores)(\/|$)/);
+    const storeMatch = url.pathname.match(/^\/(notes|chores|photos)(\/|$)/);
     const store = storeMatch && storeMatch[1];
-    if (request.method !== 'GET' && !(store && request.method === 'PUT')) return reply('Method not allowed', 405);
+    const photoMatch = url.pathname.match(/^\/photo-data\/([A-Za-z0-9_-]{1,60})$/);
+    if (request.method !== 'GET' && !((store || photoMatch) && request.method === 'PUT')) return reply('Method not allowed', 405);
 
     if (url.pathname === '/' || url.pathname === '') {
       return reply('Wall calendar proxy is running ✅', 200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -57,6 +60,7 @@ export default {
     if (!safeEqual(auth, `Bearer ${env.ACCESS_KEY}`)) return reply('Unauthorized', 401);
 
     if (store) return handleStore(store, request, env, url, reply);
+    if (photoMatch) return handlePhotoData(photoMatch[1], request, env, reply);
 
     const m = url.pathname.match(/^\/cal\/(\d{1,2})$/);
     if (!m) return reply('Not found', 404);
@@ -128,7 +132,7 @@ function combine(texts) {
 
 const tablesReady = new Set();
 
-// table is always 'notes' or 'chores' (checked by the caller), never user text.
+// table is always 'notes', 'chores' or 'photos' (checked by the caller), never user text.
 async function handleStore(table, request, env, url, reply) {
   const json = { 'Content-Type': 'application/json; charset=utf-8' };
   if (!env.DB) return reply(JSON.stringify({ error: 'The database (DB) is not set up' }), 501, json);
@@ -161,12 +165,55 @@ async function handleStore(table, request, env, url, reply) {
        ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, deleted = excluded.deleted
        WHERE excluded.updated_at >= ${table}.updated_at`
     ).bind(item.id, JSON.stringify(item), item.updatedAt, item.deleted ? 1 : 0).run();
+    // A deleted photo: remove the picture and its thumbnail too.
+    if (table === 'photos' && item.deleted) {
+      await photoTable(env);
+      await env.DB.prepare('DELETE FROM photo_data WHERE id = ?1 OR id = ?2').bind(item.id, `${item.id}-t`).run();
+    }
     // Tidy up deletions older than 60 days.
     await env.DB.prepare(`DELETE FROM ${table} WHERE deleted = 1 AND updated_at < ?`).bind(Date.now() - 60 * 86400000).run();
     return reply(JSON.stringify({ ok: true }), 200, json);
   }
 
   return reply('Not found', 404);
+}
+
+/* ---------- Photo pictures (stored in the same D1 database) ---------- */
+
+async function photoTable(env) {
+  if (tablesReady.has('photo_data')) return;
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS photo_data (id TEXT PRIMARY KEY, data TEXT NOT NULL, type TEXT NOT NULL, created_at INTEGER NOT NULL)'
+  ).run();
+  tablesReady.add('photo_data');
+}
+
+async function handlePhotoData(id, request, env, reply) {
+  if (!env.DB) return reply('The database (DB) is not set up', 501);
+  await photoTable(env);
+
+  if (request.method === 'GET') {
+    const row = await env.DB.prepare('SELECT data, type FROM photo_data WHERE id = ?').bind(id).first();
+    if (!row) return reply('Not found', 404);
+    const bin = atob(row.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    // A photo never changes once uploaded, so the device may keep its copy.
+    return reply(bytes, 200, { 'Content-Type': row.type, 'Cache-Control': 'private, max-age=31536000, immutable' });
+  }
+
+  // PUT: save a picture (the app shrinks photos before sending them).
+  const type = (request.headers.get('Content-Type') || '').split(';')[0].trim();
+  if (!/^image\/(jpeg|png|webp)$/.test(type)) return reply('Photos must be JPEG, PNG or WebP', 415);
+  const buf = new Uint8Array(await request.arrayBuffer());
+  if (!buf.length) return reply('Empty photo', 400);
+  if (buf.length > 1400000) return reply('Photo too big', 413); // the database holds up to 2 MB per row
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  await env.DB.prepare(
+    'INSERT INTO photo_data (id, data, type, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET data = excluded.data, type = excluded.type'
+  ).bind(id, btoa(bin), type, Date.now()).run();
+  return reply(JSON.stringify({ ok: true }), 200, { 'Content-Type': 'application/json; charset=utf-8' });
 }
 
 // Compare two strings without leaking how many characters matched.

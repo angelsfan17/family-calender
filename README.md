@@ -161,6 +161,16 @@ Notes sync through your Worker into a free Cloudflare **D1** database. Until it'
 
 The Worker creates the notes table by itself, so there's no database code to write.
 
+### Photos from your phones 📸
+Add photos to the wallpaper slideshow straight from your phones.
+- **On a phone:** open your site address with `photos.html` on the end (or tap **📸 Photos** at the top of the notes or chores page), tap **＋** and pick photos. They show up on the wall within about a minute, and a new photo is shown next.
+- **On the iPad:** **⚙︎ → Wallpaper mode → ＋ Add photos from this iPad**.
+- **To delete one:** on a phone, tap the photo, then **Delete** twice.
+- **Which photos the slideshow uses:** **⚙︎ → Wallpaper mode → Photos to show**: both the `photos` folder and your phones, only phones, or only the folder. Pick **Only photos from phones** to hide the sample pictures.
+- **They're private.** Unlike pictures in the GitHub `photos` folder, which anyone can see, these are stored in your Cloudflare database and can only be loaded with your access key.
+- **They're shrunk before uploading** (to about 300 KB each), so the free database holds thousands. The iPad keeps its own copy of each photo, so the slideshow keeps working if the internet drops.
+- Nothing new to set up in Cloudflare: photos use the same database as notes and chores. Just make sure the Worker has the newest code.
+
 ### Chores ✅
 The **Today's chores** panel sits beside the calendar.
 - **Tap a chore** to check it off, and tap again to undo. Chores for **Anyone** ask "Who did it?" so the right person gets the stars.
@@ -235,8 +245,10 @@ Want it right away? Tap **⚙︎ → Check for updates now**. You can turn autom
 | `js/chores.js` | Chores: today's list, check-offs, stars, chore editor, people |
 | `notes.html`, `js/notes-page.js` | The phone page for sticky notes |
 | `chores.html`, `js/chores-page.js` | The phone page for chores |
+| `js/photos.js` | Photos from your phones: shrinking, uploading, keeping a copy on the device |
+| `photos.html`, `js/photos-page.js` | The phone page for photos |
 | `photos/` | Wallpaper photos + `photos.json` list |
-| `worker/worker.js` | Code you paste into Cloudflare: calendars, notes and chores (no secrets in it) |
+| `worker/worker.js` | Code you paste into Cloudflare: calendars, notes, chores and photos (no secrets in it) |
 | `manifest.webmanifest`, `icons/` | Home Screen icon and full-screen settings |
 
 Settings and the last-downloaded calendars are saved on the iPad only (in the browser's storage), so the calendar still shows if the internet drops for a while.

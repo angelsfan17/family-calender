@@ -387,3 +387,11 @@ body.notes-page .ne-sw, body.notes-page .ne-ink { width: 2rem; height: 2rem; }
 .np-tabs a.on { background: var(--accent); color: #fff; }
 .np-board { margin-top: 0.8rem; }
 body.notes-page .ch-row { font-size: 1.1rem; min-height: 3.4rem; }
+
+/* ============ Photos phone page ============ */
+.np-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 0.35rem; padding-top: 0.8rem; padding-bottom: 6rem; }
+.np-photo { aspect-ratio: 1; border: 0; padding: 0; border-radius: 0.4rem; background: var(--panel) center / cover no-repeat; }
+.np-progress { background: var(--panel); border-radius: 0.8rem; padding: 0.7rem 0.9rem; font-weight: 600; }
+.np-viewer { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
+.np-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+.np-viewer-bar { display: flex; gap: 0.6rem; padding: 0.8rem 1rem calc(0.8rem + env(safe-area-inset-bottom)); }

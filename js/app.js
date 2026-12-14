@@ -39,6 +39,7 @@
     use24h: false,
     idleMinutes: 3,
     photoSeconds: 30,
+    photoSource: 'both',
     nightEnabled: true,
     nightStart: '22:00',
     nightEnd: '06:00',
@@ -86,6 +87,8 @@
     swallowClickUntil: 0,
     weather: null,
     photos: [],
+    folderPhotos: [],
+    photoSourceUsed: '',
     photoIndex: 0,
     photoTimer: null,
     wakeLock: null,
@@ -527,37 +530,70 @@
     if (settings.motionEnabled && !Motion.running) updateMotionForMode();
   }
 
-  // Wallpaper slideshow
+  // Wallpaper slideshow: photos from the photos folder and/or from your phones.
+  // state.photos holds keys: 'f:<address>' for folder photos, 'p:<id>' for phone photos.
   async function loadPhotos() {
     try {
       const res = await fetch('photos/photos.json', { cache: 'no-store' });
       const data = await res.json();
-      state.photos = (data.photos || []).filter(Boolean).map(name => /^https?:/.test(name) ? name : 'photos/' + name);
-      for (let i = state.photos.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [state.photos[i], state.photos[j]] = [state.photos[j], state.photos[i]];
-      }
+      state.folderPhotos = (data.photos || []).filter(Boolean).map(name => /^https?:/.test(name) ? name : 'photos/' + name);
     } catch (e) {
-      state.photos = [];
+      state.folderPhotos = [];
     }
+    refreshPhotoList();
   }
 
-  function showNextPhoto() {
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  function refreshPhotoList() {
+    const src = settings.photoSource || 'both';
+    const want = [];
+    if (src !== 'phones') want.push(...(state.folderPhotos || []).map(u => 'f:' + u));
+    if (src !== 'folder') want.push(...Photos.list().map(p => 'p:' + p.id));
+    if (!state.photos.length || state.photoSourceUsed !== src) {
+      state.photos = shuffle(want); state.photoIndex = 0; state.photoSourceUsed = src;
+      return;
+    }
+    const wanted = new Set(want), had = new Set(state.photos);
+    const kept = state.photos.filter(k => wanted.has(k));
+    const fresh = want.filter(k => !had.has(k));
+    // Photos just added from a phone show up next.
+    const at = Math.min(state.photoIndex, kept.length);
+    kept.splice(at, 0, ...fresh);
+    state.photos = kept;
+    state.photoIndex = at;
+  }
+
+  let photoTries = 0;
+  async function showNextPhoto() {
     const wp = $('#wallpaper');
     if (!state.photos.length) { wp.classList.add('no-photos'); return; }
+    if (state.photoIndex >= state.photos.length) state.photoIndex = 0;
+    const key = state.photos[state.photoIndex++];
+    const fromPhone = key.startsWith('p:');
+    let url = '';
+    try {
+      url = fromPhone ? await Photos.objectURL(key.slice(2)) : key.slice(2);
+      await new Promise((ok, fail) => { const img = new Image(); img.onload = ok; img.onerror = fail; img.src = url; });
+    } catch (e) {
+      if (fromPhone && url) URL.revokeObjectURL(url);
+      // Skip a photo that won't load; give up for now if none will.
+      if (++photoTries < state.photos.length) setTimeout(showNextPhoto, 300);
+      else { photoTries = 0; if (!wp.querySelector('.wp-img.show')) wp.classList.add('no-photos'); }
+      return;
+    }
+    photoTries = 0;
     wp.classList.remove('no-photos');
-    const url = state.photos[state.photoIndex % state.photos.length];
-    state.photoIndex++;
-    const img = new Image();
-    img.onload = () => {
-      const a = $('#wp-a'), b = $('#wp-b');
-      const [show, hide] = a.classList.contains('show') ? [b, a] : [a, b];
-      show.style.backgroundImage = `url("${url}")`;
-      show.classList.add('show');
-      hide.classList.remove('show');
-    };
-    img.onerror = () => { if (state.photos.length > 1) setTimeout(showNextPhoto, 500); };
-    img.src = url;
+    const a = $('#wp-a'), b = $('#wp-b');
+    const [show, hide] = a.classList.contains('show') ? [b, a] : [a, b];
+    if (show.dataset.temp) URL.revokeObjectURL(show.dataset.temp); // free the picture this layer showed before
+    show.dataset.temp = fromPhone ? url : '';
+    show.style.backgroundImage = `url("${url}")`;
+    show.classList.add('show');
+    hide.classList.remove('show');
   }
 
   function startSlideshow() {
@@ -779,6 +815,9 @@
     $('#s-24h').checked = draft.use24h;
     $('#s-idle').value = String(draft.idleMinutes);
     $('#s-photosec').value = String(draft.photoSeconds);
+    $('#s-photosrc').value = draft.photoSource || 'both';
+    $('#s-photos-status').textContent = photosStatusText();
+    $('#s-photo-add-result').textContent = '';
     $('#s-night').checked = draft.nightEnabled;
     $('#s-night-start').value = draft.nightStart;
     $('#s-night-end').value = draft.nightEnd;
@@ -831,6 +870,7 @@
     draft.use24h = $('#s-24h').checked;
     draft.idleMinutes = Number($('#s-idle').value);
     draft.photoSeconds = Number($('#s-photosec').value);
+    draft.photoSource = $('#s-photosrc').value;
     draft.nightEnabled = $('#s-night').checked;
     draft.nightStart = $('#s-night-start').value || '22:00';
     draft.nightEnd = $('#s-night-end').value || '06:00';
@@ -847,6 +887,14 @@
     }));
   }
 
+  function photosStatusText() {
+    const n = Photos.list().length;
+    const st = Photos.Store.status;
+    const count = `${n} photo${n === 1 ? '' : 's'} from your phones`;
+    if (st === 'synced') return `${count} ✅`;
+    return `${count}. ${Photos.Store.describe()}`;
+  }
+
   async function saveSettingsScreen() {
     readSettingsForm();
     draft.countdowns = draft.countdowns.filter(c => c.title || c.date); // drop empty rows
@@ -860,6 +908,7 @@
     state.view = settings.defaultView;
     state.hidden.clear();
     render();
+    refreshPhotoList();
     updateWeather();
     if (calendarsChanged) { localStorage.removeItem(CACHE_KEY); syncCalendars(); }
     restartRefreshTimer();
@@ -943,7 +992,7 @@
   const RELOAD_GUARD_KEY = 'wallcal.lastAutoReload';
   const RESUME_KEY = 'wallcal.resumeMode';
   const Updater = {
-    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'photos/photos.json'],
+    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'photos/photos.json'],
     base: null,
     pending: false,
     lastCheck: null,
@@ -1107,6 +1156,22 @@
     };
     $('#s-motion').onchange = () => { readSettingsForm(); Motion.error = ''; updateMotionForMode(); };
     $('#s-motion-sens').onchange = () => { readSettingsForm(); updateMeter(); };
+    $('#s-photo-add').onclick = () => $('#s-photo-file').click();
+    $('#s-photo-file').onchange = async (e) => {
+      const files = [...e.target.files];
+      e.target.value = '';
+      const out = $('#s-photo-add-result');
+      readSettingsForm();
+      const saved = settings;
+      settings = draft; // use the proxy address and key typed on this screen
+      let added = 0;
+      for (const [i, f] of files.entries()) {
+        out.textContent = `Adding photo ${i + 1} of ${files.length}…`;
+        try { await Photos.add(f); added++; } catch (err) { out.textContent = `⚠️ ${err.message}`; settings = saved; return; }
+      }
+      settings = saved;
+      out.textContent = `✅ Added ${added} photo${added === 1 ? '' : 's'}.`;
+    };
     $('#s-preview-wp').onclick = () => { closeSettings(); setTimeout(() => { state.preview = 'wallpaper'; evaluateMode(); }, 50); };
     $('#s-preview-night').onclick = () => { closeSettings(); setTimeout(() => { state.preview = 'night'; evaluateMode(); }, 50); };
     $('#s-reload').onclick = () => location.reload();
@@ -1126,7 +1191,7 @@
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Chores.Store.sync(); }
+      if (document.visibilityState === 'visible') { requestWakeLock(); syncCalendars(); updateWeather(); Notes.Store.sync(); Photos.Store.sync(); Chores.Store.sync(); }
     });
   }
 
@@ -1142,6 +1207,12 @@
       }
     });
     Chores.wireBoard($('#chores-panel'));
+    Photos.Store.init(() => settings);
+    Photos.Store.onChange(() => {
+      refreshPhotoList();
+      Photos.prefetchAll();
+      if (!$('#settings').classList.contains('hidden')) $('#s-photos-status').textContent = photosStatusText();
+    });
     Notes.Store.init(() => settings);
     Notes.Store.onChange(() => {
       renderLegend();
@@ -1161,8 +1232,9 @@
     await loadPhotos();
     syncCalendars();
     Notes.Store.sync();
+    Photos.Store.sync();
     Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty());
-    setInterval(() => { Notes.Store.sync(); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
+    setInterval(() => { Notes.Store.sync(); Photos.Store.sync(); Chores.Store.sync().then(() => Chores.seedPeopleIfEmpty()); }, 30000);
     updateWeather();
     setInterval(updateWeather, 30 * 60000);
     restartRefreshTimer();

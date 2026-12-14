@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Family Photos</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Photos">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="notes-page">
+  <header class="np-head">
+    <nav class="np-tabs"><a href="notes.html">📝 Notes</a><a href="chores.html">✅ Chores</a><a href="photos.html" class="on">📸 Photos</a></nav>
+    <button id="np-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
+  </header>
+  <p id="np-status" class="np-status"></p>
+  <p id="np-progress" class="np-progress hidden"></p>
+  <div id="np-photos" class="np-photos"></div>
+  <p id="np-empty" class="np-empty hidden">No photos yet. Tap ＋ to add some. They’ll show up in the wall calendar’s wallpaper slideshow.</p>
+  <button id="np-add" class="np-fab" aria-label="Add photos">＋</button>
+  <input id="np-file" type="file" accept="image/*" multiple hidden>
+
+  <div id="np-viewer" class="np-viewer hidden">
+    <img id="np-view-img" alt="">
+    <div class="np-viewer-bar">
+      <button id="np-view-delete" class="pill-btn danger">Delete</button>
+      <span class="ne-spacer"></span>
+      <button id="np-view-close" class="pill-btn">Close</button>
+    </div>
+  </div>
+
+  <div id="np-setup" class="np-setup hidden">
+    <div class="np-setup-card">
+      <h2>Connect to your wall calendar</h2>
+      <p class="hint">Use the same proxy address and access key as on the iPad. They’re saved on this phone only.</p>
+      <label>Proxy address <input id="np-proxy" type="url" placeholder="https://wall-calendar.yourname.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Access key <input id="np-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="row">
+        <button id="np-cancel" class="pill-btn">Cancel</button>
+        <button id="np-save" class="pill-btn primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/sync.js"></script>
+  <script src="js/photos.js"></script>
+  <script src="js/photos-page.js"></script>
+</body>
+</html>
