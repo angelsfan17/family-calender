@@ -173,9 +173,10 @@
 
   /* ---------- Upcoming list (phone page) ---------- */
 
-  function renderUpcoming(el, days = 60) {
+  function renderUpcoming(el, days = 30) {
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    const items = between(today, addDays(today, days));
+    const dayOf = (o) => { const d = new Date(Math.max(o.start, today)); d.setHours(0, 0, 0, 0); return +d; };
+    const items = between(today, addDays(today, days)).sort((a, b) => (dayOf(a) - dayOf(b)) || (b.allDay - a.allDay) || (a.start - b.start));
     if (!items.length) { el.innerHTML = '<p class="np-empty">No added events coming up. Tap ＋ to add one. It shows up on the wall calendar.</p>'; return; }
     let html = '', lastDay = '';
     for (const o of items) {

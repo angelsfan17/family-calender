@@ -161,6 +161,20 @@ Notes sync through your Worker into a free Cloudflare **D1** database. Until it'
 
 The Worker creates the notes table by itself, so there's no database code to write.
 
+### Adding calendars in the app 🔗
+You can add more calendars without going into Cloudflare: **⚙︎ → Calendars → ＋ Add a calendar link**. Give it a name and color, paste its iCal link, then tap **Add calendar**. It shows up in the row of names under the clock, and you can tap the name to hide it.
+- **Works with any calendar that has an iCal link:** a shared Google "Family" calendar (use its **Secret address in iCal format**), holidays, school calendars or sports schedules. On other sites, look for "iCal", "ICS", "subscribe" or "add to calendar", and copy that link.
+- **The link stays private.** It's kept in your Cloudflare database, behind your access key, and never in the public code.
+- **To remove one:** tap ✕ next to it, then **Remove?**. To rename it or change its color, just edit it in the list.
+- Your original calendars (CAL_1, CAL_2 in Cloudflare) keep working exactly as before.
+
+### Adding events 📅
+Tap **＋ Event** (in the row under the clock) to put something on the wall that isn't in Google: "Dinner at Mom's", a birthday, soccer practice.
+- **Pick:** a date, a time (or All day), who it's for (anyone from your People list, or **Family**), and whether it **repeats every week** or **every year**. Where is optional.
+- **To change or delete one:** tap it on the calendar, then **✏️ Edit event**. Delete needs two taps.
+- **On your phones:** open your site address with `events.html` on the end (or tap **📅 Events** on the notes, chores or photos page). You'll see the next 30 days and can add or edit events.
+- These events are only on the wall and your phones. **They don't appear in Google Calendar**, because the wall can read Google but not write to it.
+
 ### Photos from your phones 📸
 Add photos to the wallpaper slideshow straight from your phones.
 - **On a phone:** open your site address with `photos.html` on the end (or tap **📸 Photos** at the top of the notes or chores page), tap **＋** and pick photos. They show up on the wall within about a minute, and a new photo is shown next.
@@ -247,8 +261,10 @@ Want it right away? Tap **⚙︎ → Check for updates now**. You can turn autom
 | `chores.html`, `js/chores-page.js` | The phone page for chores |
 | `js/photos.js` | Photos from your phones: shrinking, uploading, keeping a copy on the device |
 | `photos.html`, `js/photos-page.js` | The phone page for photos |
+| `js/events.js` | Events added on the wall or a phone: the form, repeats, showing them |
+| `events.html`, `js/events-page.js` | The phone page for events |
 | `photos/` | Wallpaper photos + `photos.json` list |
-| `worker/worker.js` | Code you paste into Cloudflare: calendars, notes, chores and photos (no secrets in it) |
+| `worker/worker.js` | Code you paste into Cloudflare: calendars, notes, chores, photos and events (no secrets in it) |
 | `manifest.webmanifest`, `icons/` | Home Screen icon and full-screen settings |
 
 Settings and the last-downloaded calendars are saved on the iPad only (in the browser's storage), so the calendar still shows if the internet drops for a while.
