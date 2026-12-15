@@ -38,17 +38,58 @@ function doPost(e) {
     }
 
     if (body.action === 'update' || body.action === 'delete') {
-      const ev = cal.getEventById(String(body.uid || ''));
-      if (!ev) return reply({ ok: false, error: 'That event is no longer in Google Calendar.' });
+      const ev = findEvent(cal, String(body.uid || ''));
+      // Already gone from all your calendars (deleted in Google, and the wall's feed hasn't caught up yet).
+      if (!ev && body.action === 'delete' && CalendarApp.getEventById(String(body.uid || '')) === null) return reply({ ok: true });
+      if (!ev) return reply({ ok: false, error: 'Google couldn’t find this event in any of your calendars. It may already be deleted (the wall catches up in a few minutes), or it’s on a calendar you can only view.' });
       if (ev.isRecurringEvent()) return reply({ ok: false, error: 'Repeating events can only be changed in Google Calendar.' });
-      if (body.action === 'delete') { ev.deleteEvent(); return reply({ ok: true }); }
+      if (!ev.isOwnedByMe()) return reply({ ok: false, error: 'Someone else invited you to this event, so only they can change it. In Google Calendar you can tap it and choose “No” or remove it.' });
+      if (body.action === 'delete') {
+        try { ev.deleteEvent(); } catch (err) {
+          // Google still hands out events that are in its trash. They're already deleted, which is what we want.
+          if (!/does not exist|already been deleted/i.test(String(err && err.message || err))) throw err;
+        }
+        return reply({ ok: true });
+      }
       change(ev, body.event || {});
       return reply({ ok: true, uid: ev.getId() });
     }
     return reply({ ok: false, error: 'Unknown action' });
   } catch (err) {
-    return reply({ ok: false, error: String(err && err.message || err) });
+    return reply({ ok: false, error: friendly(err) });
   }
+}
+
+// Look for the event in the main calendar first, then in every other calendar you can see
+// (the wall may show several of your calendars together).
+function findEvent(main, uid) {
+  if (!uid) return null;
+  // Best: ask Google which calendar the event really lives in, and open it from there.
+  try {
+    const any = CalendarApp.getEventById(uid);
+    const home = any && CalendarApp.getCalendarById(any.getOriginalCalendarId());
+    const ev = home && home.getEventById(uid);
+    if (ev) { ev.getTitle(); return ev; }
+  } catch (err) { /* fall back to checking each calendar */ }
+  const cals = [main];
+  CalendarApp.getAllCalendars().forEach(function (c) {
+    if (!cals.some(function (x) { return x.getId() === c.getId(); })) cals.push(c);
+  });
+  for (let i = 0; i < cals.length; i++) {
+    try {
+      const ev = cals[i].getEventById(uid);
+      // Google can hand back an event that isn't really in that calendar; reading it tells us.
+      if (ev) { ev.getTitle(); return ev; }
+    } catch (err) { /* not in this calendar */ }
+  }
+  return null;
+}
+
+function friendly(err) {
+  const m = String(err && err.message || err);
+  if (/does not exist|already been deleted/i.test(m)) return 'Google says this event is gone. It may already be deleted; the wall catches up in a few minutes.';
+  if (/permission|not allowed|forbidden|access/i.test(m)) return 'This event is on a calendar you can only view, so it can’t be changed from the wall.';
+  return m;
 }
 
 // A quick check you can open in a browser: it should say the helper is running.

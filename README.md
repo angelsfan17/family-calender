@@ -204,6 +204,7 @@ Once this is set up, events you add on the wall or a phone can go **straight int
 **If it doesn't work:** open ☰ → ⚙︎ Settings and tap **Test connection**. A line for each Google calendar says ✅ or what to fix. The most common fixes:
 - *"Google wants a sign-in"*: "Who has access" must be **Anyone**, not "Anyone with a Google account". Change it under **Deploy → Manage deployments → ✏️**, pick **Version: New version**, then **Deploy**.
 - *"hasn't been given permission"*: in script.google.com, choose **doGet** in the menu next to ▶ Run, click **Run** and allow access.
+- *Can't delete or edit an event:* events someone else invited you to can only be changed by the person who made them, and calendars shared with you as "view only" can't be changed either. Events in any of your own calendars work.
 - After any change in script.google.com, deploy a **New version**. Otherwise Google keeps running the old one.
 
 **Good to know:**

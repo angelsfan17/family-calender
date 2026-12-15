@@ -259,7 +259,7 @@
             const g = this.gEdit;
             return this.toGoogle(g.slot, { action: 'delete', uid: g.uid }, () =>
               Store.put({ id: hashId(g.uid), type: 'event', title: d.title, date: d.date, google: { slot: g.slot, uid: g.uid, kind: 'deleted' },
-                shadowUntil: Date.now() + 6 * 3600000, createdAt: Date.now() }));
+                shadowUntil: Date.now() + 24 * 3600000, createdAt: Date.now() }));
           }
           Store.remove(d.id);
           return this.close();
