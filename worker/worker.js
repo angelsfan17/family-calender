@@ -127,9 +127,13 @@ async function handleGcal(n, request, env, reply) {
     const e = body.event;
     out.event = {
       title: String(e.title || '').slice(0, 200), where: String(e.where || '').slice(0, 200), allDay: !!e.allDay,
-      date: String(e.date || '').slice(0, 10), startISO: String(e.startISO || '').slice(0, 40), endISO: String(e.endISO || '').slice(0, 40),
+      date: String(e.date || '').slice(0, 10), endDate: String(e.endDate || e.date || '').slice(0, 10),
+      startISO: String(e.startISO || '').slice(0, 40), endISO: String(e.endISO || '').slice(0, 40),
       repeat: ['weekly', 'yearly'].includes(e.repeat) ? e.repeat : 'none'
     };
+    // Reminder: minutes before (Google allows up to 4 weeks), or 'none' to clear. Left out = don't touch.
+    if (e.remind === 'none') out.event.remind = 'none';
+    else if (e.remind != null && Number.isFinite(+e.remind)) out.event.remind = Math.min(40320, Math.max(0, Math.round(+e.remind)));
   }
   let res, where = target;
   try {

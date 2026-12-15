@@ -733,3 +733,8 @@ button.weather-mini:active { background: var(--soft); }
 .ev-gcal .dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--c); }
 
 .ch-chip.ev-people-edit { --c: #8c7d70; border-style: dashed; opacity: 0.85; }
+
+/* ============ Several days + reminders ============ */
+.ev-row .ch-chip.ev-multi { align-self: center; white-space: nowrap; }
+.ev-remind .ch-chip { font-size: 0.95rem; }
+.ev-remind-hint { margin: 0.4rem 0 0; }

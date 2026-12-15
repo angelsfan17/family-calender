@@ -322,7 +322,8 @@
     const idx = state.rendered.push(e) - 1;
     let time = '';
     if (!e.allDay) {
-      if (e.start < day) time = `until ${fmtTime(e.end)}`;
+      if (e.start < day && e.end >= addDays(day, 1)) time = 'all day'; // a middle day of a longer event
+      else if (e.start < day) time = `until ${fmtTime(e.end)}`;
       else time = fmtTime(e.start);
     }
     const done = !e.allDay && e.end < now ? ' done' : '';
@@ -672,6 +673,37 @@
   /* ----- Kitchen timers (kept on this iPad only) ----- */
 
   const TIMER_KEY = 'wallcal.timers.v1';
+  // Wake the screen so everyone sees a timer or reminder.
+  function wakeForAlert() {
+    state.lastInteraction = Date.now(); state.preview = null;
+    if (isNightTime()) state.wakeUntil = Date.now() + 5 * 60000;
+    evaluateMode();
+  }
+
+  // Event reminders: checked every 15 seconds. Each one goes off once (remembered on this iPad).
+  const REMINDED_KEY = 'wallcal.reminded.v1';
+  const Reminders = {
+    check(now) {
+      let seen;
+      try { seen = JSON.parse(localStorage.getItem(REMINDED_KEY) || '{}'); } catch (e) { seen = {}; }
+      const t = now.getTime();
+      for (const k in seen) if (t - seen[k] > 10 * 86400000) delete seen[k];
+      const today = startOfDay(now);
+      let fired = 0;
+      for (const o of eventsBetween(addDays(today, -1), addDays(today, 9))) {
+        const remind = o.added ? o.remind : Events.Google.remindFor(o.uid);
+        if (remind == null) continue;
+        const due = o.start.getTime() - remind * 60000;
+        if (due > t || t - due > 30 * 60000) continue; // not yet, or missed by more than half an hour
+        const key = `${o.google ? o.google.uid : o.uid}|${+o.start}|${remind}`;
+        if (seen[key]) continue;
+        seen[key] = t;
+        if (fired++ < 3) Timers.remind(o, now);
+      }
+      localStorage.setItem(REMINDED_KEY, JSON.stringify(seen));
+    }
+  };
+
   const Timers = {
     list: [], audio: null, picker: null, pick: null, lastBeep: 0,
     load() { try { this.list = JSON.parse(localStorage.getItem(TIMER_KEY) || '[]'); } catch (e) { this.list = []; } this.render(); },
@@ -716,24 +748,37 @@
       const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
       return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
     },
+    // A reminder for an event: shows in the same corner as the timers, with an OK button.
+    remind(o, now) {
+      const mins = Math.round((o.start - now) / 60000);
+      const dayName = (d) => d.toLocaleDateString(undefined, { weekday: 'long' });
+      const when = o.allDay ? (sameDay(o.start, now) ? 'today' : sameDay(o.start, addDays(now, 1)) ? 'tomorrow' : dayName(o.start))
+        : mins <= 0 ? 'now' : mins < 60 ? `in ${mins} min` : sameDay(o.start, now) ? `at ${fmtTime(o.start)}`
+        : `${sameDay(o.start, addDays(now, 1)) ? 'tomorrow' : dayName(o.start)} ${fmtTime(o.start)}`;
+      this.list.push({ id: newId(), label: '⏰ ' + o.title, when, reminder: true, total: 1, endsAt: now.getTime(), done: true, doneAt: now.getTime() });
+      this.save(); this.render(now);
+      wakeForAlert();
+      if (Readout.supported && !Readout.speaking()) {
+        const u = new SpeechSynthesisUtterance(`Reminder: ${forSpeech(o.title)}, ${when === 'now' ? 'starting now' : when.replace('min', 'minutes')}.`);
+        const v = Readout.voice(); if (v) { u.voice = v; u.lang = v.lang; }
+        setTimeout(() => speechSynthesis.speak(u), 1200);
+      }
+    },
     tick(now) {
       if (!this.list.length) return;
       let finished = false;
       for (const t of this.list) if (!t.done && t.endsAt <= now.getTime()) { t.done = true; t.doneAt = now.getTime(); finished = t; }
       if (finished) {
         this.save();
-        // Wake the screen so everyone sees it.
-        state.lastInteraction = Date.now(); state.preview = null;
-        if (isNightTime()) state.wakeUntil = Date.now() + 5 * 60000;
-        evaluateMode();
+        wakeForAlert();
         if (Readout.supported && !Readout.speaking()) {
           const u = new SpeechSynthesisUtterance(`${forSpeech(finished.label)} timer is done.`);
           const v = Readout.voice(); if (v) { u.voice = v; u.lang = v.lang; }
           setTimeout(() => speechSynthesis.speak(u), 1200);
         }
       }
-      // Chime every 3 seconds while a timer is done, for up to 3 minutes.
-      const ring = this.list.find(t => t.done && now.getTime() - t.doneAt < 180000);
+      // Chime every 3 seconds while a timer is done, for up to 3 minutes (reminders: just three chimes).
+      const ring = this.list.find(t => t.done && now.getTime() - t.doneAt < (t.reminder ? 8000 : 180000));
       if (ring && now.getTime() - this.lastBeep >= 2900) { this.lastBeep = now.getTime(); this.beep(); }
       this.render(now);
     },
@@ -757,10 +802,11 @@
       el.innerHTML = this.list.map(t => {
         const left = this.left(t, now.getTime()), pct = t.done ? 100 : 100 * (1 - left / t.total);
         return `<div class="tm ${t.done ? 'done' : ''}" data-tm="${t.id}" style="--p:${pct.toFixed(1)}%">
-          <span class="tm-label">${esc(t.label)}</span><span class="tm-time">${t.done ? 'Done!' : this.fmt(left)}</span>
-          ${t.done ? `<button class="tm-btn" data-tm-plus="1">+1 min</button><button class="tm-btn ok" data-tm-stop>OK</button>`
+          <span class="tm-label">${esc(t.label)}</span><span class="tm-time">${t.reminder ? esc(t.when) : t.done ? 'Done!' : this.fmt(left)}</span>
+          ${t.reminder ? '<button class="tm-btn ok" data-tm-stop>OK</button>'
+            : t.done ? `<button class="tm-btn" data-tm-plus="1">+1 min</button><button class="tm-btn ok" data-tm-stop>OK</button>`
             : `<button class="tm-btn" data-tm-plus="1">+1</button><button class="tm-btn" data-tm-stop aria-label="Stop timer">✕</button>`}</div>`;
-      }).join('') + (this.list.length ? '<button class="tm-add" data-tm-new aria-label="New timer">＋ ⏲️</button>' : '');
+      }).join('') + (this.list.some(t => !t.reminder) ? '<button class="tm-add" data-tm-new aria-label="New timer">＋ ⏲️</button>' : '');
     },
     click(e) {
       const row = e.target.closest('[data-tm]');
@@ -1085,6 +1131,7 @@
       <h3>${esc(e.title)}</h3>
       <div class="m-when">${when}</div>
       ${e.location ? `<div class="m-where">📍 ${esc(e.location)}</div>` : ''}
+      ${eventRemind(e) != null ? `<div class="m-where">⏰ ${esc(Events.remindText(eventRemind(e), e.allDay))}</div>` : ''}
       ${e.description ? `<div class="m-desc">${esc(e.description.slice(0, 1200))}</div>` : ''}
       ${e.added ? `<button class="pill-btn m-edit" data-edit-event="${esc(e.id)}">✏️ Edit event</button>`
         : canEditInGoogle(e) ? `<button class="pill-btn m-edit" data-edit-google>✏️ Edit or delete</button>`
@@ -1097,7 +1144,9 @@
       const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
       Events.Editor.open({
         id: Events.Google.hashId(e.uid), type: 'event', title: e.title, date: ymdLocal(e.start), allDay: e.allDay,
-        start: e.allDay ? '09:00' : hm(e.start), end: e.allDay ? '10:00' : hm(e.end), who: 'family', repeat: 'none', where: e.location || '', createdAt: Date.now()
+        endDate: ymdLocal(e.allDay ? addDays(e.end, -1) : new Date(e.end - 1)),
+        start: e.allDay ? '09:00' : hm(e.start), end: e.allDay ? '10:00' : hm(e.end), who: 'family', repeat: 'none', where: e.location || '',
+        remind: Events.Google.remindFor(e.uid), createdAt: Date.now()
       }, { google: { slot: e.slot, uid: e.uid } });
     };
     $('#modal').classList.remove('hidden');
@@ -1105,9 +1154,9 @@
   function closeModal() { $('#modal').classList.add('hidden'); }
   // Google events can be changed from here if that person's helper script is set up (one-off events, one day long).
   function canEditInGoogle(e) {
-    return !!e.slot && Events.Google.slots.includes(e.slot) && !e.recurring && !!e.uid &&
-      (e.allDay ? Math.round((e.end - e.start) / 86400000) <= 1 : sameDay(e.start, new Date(e.end - 1)));
+    return !!e.slot && Events.Google.slots.includes(e.slot) && !e.recurring && !!e.uid && e.end - e.start <= 91 * 86400000;
   }
+  const eventRemind = (e) => (e.added ? e.remind : Events.Google.remindFor(e.uid));
 
   function navigate(dir) {
     if (state.view === 'month') state.anchor = new Date(state.anchor.getFullYear(), state.anchor.getMonth() + dir, 1);
@@ -2065,6 +2114,7 @@
     $('#today-label').textContent = fmtLongDate(now);
     if (now.getHours() === 0 && now.getMinutes() === 0 && now.getSeconds() === 0) applySeason();
     if (state.mode === 'wallpaper') { $('#wp-clock').innerHTML = clockHTML(now); }
+    if (now.getSeconds() % 15 === 0) Reminders.check(now);
     Timers.tick(now);
     if (state.mode === 'night' && now.getSeconds() === 0) updateNightClock();
     if (state.mode === 'night') $('#night-clock').innerHTML = clockHTML(now);

@@ -34,6 +34,7 @@ function doPost(e) {
 
     if (body.action === 'create') {
       const ev = create(cal, body.event || {});
+      setReminder(ev, (body.event || {}).remind);
       return reply({ ok: true, uid: ev.getId() });
     }
 
@@ -52,6 +53,7 @@ function doPost(e) {
         return reply({ ok: true });
       }
       change(ev, body.event || {});
+      setReminder(ev, (body.event || {}).remind);
       return reply({ ok: true, uid: ev.getId() });
     }
     return reply({ ok: false, error: 'Unknown action' });
@@ -100,10 +102,12 @@ function doGet() {
 function create(cal, ev) {
   const title = clean(ev.title, 200) || 'New event';
   const opts = { location: clean(ev.where, 200) };
-  const rule = ev.repeat === 'weekly' ? CalendarApp.newRecurrence().addWeeklyRule()
+  const lastDay = ev.endDate && ev.endDate > ev.date ? ev.endDate : '';
+  const rule = lastDay ? null : ev.repeat === 'weekly' ? CalendarApp.newRecurrence().addWeeklyRule()
     : ev.repeat === 'yearly' ? CalendarApp.newRecurrence().addYearlyRule() : null;
   if (ev.allDay) {
     const day = dayOf(ev.date);
+    if (lastDay) return cal.createAllDayEvent(title, day, dayAfter(lastDay), opts); // several days
     return rule ? cal.createAllDayEventSeries(title, day, rule, opts) : cal.createAllDayEvent(title, day, opts);
   }
   const start = new Date(ev.startISO), end = new Date(ev.endISO);
@@ -114,9 +118,20 @@ function create(cal, ev) {
 function change(target, ev) {
   if (ev.title != null) target.setTitle(clean(ev.title, 200) || 'Event');
   if (ev.where != null) target.setLocation(clean(ev.where, 200));
-  if (ev.allDay) target.setAllDayDate(dayOf(ev.date));
+  if (ev.allDay) {
+    if (ev.endDate && ev.endDate > ev.date) target.setAllDayDates(dayOf(ev.date), dayAfter(ev.endDate));
+    else target.setAllDayDate(dayOf(ev.date));
+  }
   else if (ev.startISO && ev.endISO) target.setTime(new Date(ev.startISO), new Date(ev.endISO));
 }
+
+// A pop-up reminder on the phone (Google Calendar app). Minutes before the start; 'none' removes them.
+function setReminder(target, remind) {
+  if (remind == null) return;
+  target.removeAllReminders();
+  if (remind !== 'none') target.addPopupReminder(Math.min(40320, Math.max(0, Number(remind) || 0)));
+}
+function dayAfter(s) { const d = dayOf(s); d.setDate(d.getDate() + 1); return d; }
 
 // "2026-12-18" → that day, in this script's time zone (your Google account's).
 function dayOf(s) {

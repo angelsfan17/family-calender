@@ -173,6 +173,8 @@ You can add more calendars without going into Cloudflare: **⚙︎ → Calendars
 ### Adding events 📅
 Tap **＋ Event** (in the row under the clock) to put something on the wall that isn't in Google: "Dinner at Mom's", a birthday, soccer practice.
 - **Pick:** a date, a time (or All day), who it's for (anyone from your People list, or **Family**), and whether it **repeats every week** or **every year**. Where is optional.
+- **Several days:** tap **📅 Several days** and pick the **Last day** (a trip, a conference, Grandma visiting). With a time, it starts at the start time on the first day and ends at the end time on the last day. Events over several days can't repeat.
+- **Reminders ⏰:** under **Remind me**, pick when (10 min before, 1 hour before, the day before at 6pm…). At that time the wall wakes up, chimes and shows the reminder in the bottom corner, and says it out loud. Tap **OK** to clear it. For events saved to Google, Google Calendar also sends an alert to that person's phone. (The wall can only make sound after someone has tapped it once since it was last opened.)
 - **To change or delete one:** tap it on the calendar, then **✏️ Edit event**. Delete needs two taps.
 - **On your phones:** open your site address with `events.html` on the end (or tap **📅 Events** on the notes, chores or photos page). You'll see the next 30 days and can add or edit events.
 - Without the extra setup below, these events are only on the wall and your phones. With **two-way Google sync** set up, you can choose **Save to: Google** and they go into your real Google Calendar.
@@ -198,7 +200,7 @@ Once this is set up, events you add on the wall or a phone can go **straight int
 **Using it:**
 - **＋ Event** now has a **Save to** row. Picking a person whose Google calendar is set up selects **Google · their name** for you. You can still pick **📱 Just this calendar app** instead.
 - The event shows on the wall right away. Google's calendar feed can take a few minutes to catch up, so the wall keeps a temporary copy until it does.
-- **To change or delete a Google event:** tap it on the wall, then **✏️ Edit or delete**. Repeating events, and events that span several days, have to be changed in Google Calendar itself.
+- **To change or delete a Google event:** tap it on the wall, then **✏️ Edit or delete**. Repeating events have to be changed in Google Calendar itself. Reminders you set on the wall go to Google too.
 - It works on the phone Events page too.
 
 **If it doesn't work:** open ☰ → ⚙︎ Settings and tap **Test connection**. A line for each Google calendar says ✅ or what to fix. The most common fixes:
