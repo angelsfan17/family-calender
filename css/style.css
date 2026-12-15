@@ -738,3 +738,32 @@ button.weather-mini:active { background: var(--soft); }
 .ev-row .ch-chip.ev-multi { align-self: center; white-space: nowrap; }
 .ev-remind .ch-chip { font-size: 0.95rem; }
 .ev-remind-hint { margin: 0.4rem 0 0; }
+
+/* ============ Events over several days: connected bars ============ */
+:root { --bar-h: 1.75rem; --mbar-h: 1.2rem; }
+.week, .month-grid { position: relative; }
+.span-layer {
+  position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none;
+  display: grid; grid-auto-rows: var(--bar-h); row-gap: 0.3rem; column-gap: 0.6rem;
+}
+.month-layer { grid-template-columns: repeat(7, 1fr); grid-auto-rows: var(--mbar-h); row-gap: 0.2rem; column-gap: 0.45rem; }
+.span-bar {
+  pointer-events: auto; cursor: pointer; margin: 0 0.4rem; padding: 0 0.6rem; border-radius: 0.6rem;
+  background: var(--c); color: #fff; font-size: 0.95rem; font-weight: 700; line-height: var(--bar-h);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.span-bar .sb-t { font-weight: 600; opacity: 0.85; margin-right: 0.4rem; }
+.span-bar .sb-sub { font-weight: 600; opacity: 0.85; margin-left: 0.6rem; font-size: 0.88em; }
+.span-bar.cont-l { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.span-bar.cont-r { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.span-bar.cont-l::before { content: '‹ '; opacity: 0.8; }
+.month-layer .span-bar { margin: 0 0.5rem; padding: 0 0.4rem; border-radius: 0.35rem; font-size: 0.82rem; line-height: var(--mbar-h); box-shadow: none; }
+.month-layer .span-bar.cont-l { margin-left: 0; }
+.month-layer .span-bar.cont-r { margin-right: 0; }
+.mspan-room { flex: none; height: calc(var(--span-room) + 3px); margin-top: -0.2rem; }
+/* Day view: a strip across the top of the hours */
+.dv-spans { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.5rem 0.5rem 4.6rem; background: inherit; border-bottom: 1px solid var(--line); }
+.dv-spans .span-bar { margin: 0; --bar-h: 2rem; font-size: 1.05rem; }
+
+.mcell > * { flex-shrink: 0; }

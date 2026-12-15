@@ -292,6 +292,42 @@
   }
   const overlapsDay = (e, day, next) => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day));
 
+  /* ----- Events over several days: thin bars that join up across the days ----- */
+  const dayDiff = (a, b) => Math.round((startOfDay(b) - startOfDay(a)) / 86400000);
+  const lastDayOf = (e) => startOfDay(e.allDay ? addDays(e.end, -1) : new Date(e.end - 1));
+  // Several days: all-day events over 2+ days, or timed ones that last most of a day or more (not just 10pm–1am).
+  const isMultiDay = (e) => startOfDay(e.start) < lastDayOf(e) && (e.allDay || e.end - e.start >= 20 * 3600000);
+  // Lay out the bars for one row of 7 days: which columns each covers and which lane (line) it sits on.
+  function spanBars(evs, rowStart, maxLanes) {
+    const rowEnd = addDays(rowStart, 7), lanes = [], bars = [];
+    const list = evs.filter(e => isMultiDay(e) && e.start < rowEnd && lastDayOf(e) >= rowStart).map(e => {
+      const s = startOfDay(e.start), l = lastDayOf(e);
+      return { e, a: Math.max(0, dayDiff(rowStart, s)), b: Math.min(6, dayDiff(rowStart, l)), contL: s < rowStart, contR: l >= rowEnd };
+    }).sort((x, y) => x.a - y.a || (y.b - y.a) - (x.b - x.a) || x.e.start - y.e.start);
+    for (const it of list) {
+      let k = lanes.findIndex(end => end < it.a);
+      if (k < 0) { if (lanes.length >= maxLanes) continue; k = lanes.length; lanes.push(-1); } // no room: shown as a normal card
+      lanes[k] = it.b; it.lane = k; bars.push(it);
+    }
+    return { bars, lanes: lanes.length, shown: new Set(bars.map(b => b.e)) };
+  }
+  function spanBarHTML(it) {
+    const idx = state.rendered.push(it.e) - 1, e = it.e;
+    const time = !it.contL && !e.allDay ? `<span class="sb-t">${fmtTime(e.start)}</span>` : '';
+    return `<div class="span-bar${it.contL ? ' cont-l' : ''}${it.contR ? ' cont-r' : ''}" data-ev="${idx}" ` +
+      `style="--c:${esc(e.color)};grid-column:${it.a + 1} / ${it.b + 2};grid-row:${it.lane + 1}">${time}${esc(e.title)}</div>`;
+  }
+  // Put a bar layer right under the given row tops, and push each day's own events down to make room.
+  function placeSpanLayer(layer, container, tops, rooms) {
+    const base = container.getBoundingClientRect().top;
+    const bottom = Math.max(...tops.map(el => el.getBoundingClientRect().bottom - base));
+    layer.style.top = (bottom + 3) + 'px';
+    for (const el of tops) {
+      const room = rooms(el);
+      if (room) room.style.marginTop = `calc(${(bottom - (el.getBoundingClientRect().bottom - base)).toFixed(1)}px + var(--span-room))`;
+    }
+  }
+
   function renderLegend() {
     $('#legend').innerHTML = calendars().map((c) =>
       `<button class="chip ${state.hidden.has(c.key) ? 'off' : ''}" data-person="${c.key}" style="--c:${esc(c.color)}">
@@ -355,10 +391,12 @@
       return !thisWeek ? '1fr' : sameDay(d, today) ? '1.5fr' : d < today ? '0.7fr' : '1fr';
     }).join(' ');
 
-    let html = `<div class="week" style="grid-template-columns:${cols}">`;
+    const spans = spanBars(all, start, 4);
+    let html = `<div class="week" style="grid-template-columns:${cols};--span-room:calc(${spans.lanes} * (var(--bar-h) + 0.3rem))">`;
     for (let i = 0; i < 7; i++) {
       const day = addDays(start, i), next = addDays(day, 1);
-      const evs = all.filter(e => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
+      const covered = spans.bars.some(b => b.a <= i && b.b >= i);
+      const evs = all.filter(e => !spans.shown.has(e) && e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
       const isToday = sameDay(day, today);
       const cls = isToday ? 'today' : (day < today ? 'past' : '');
       const cards = isToday ? todayCards(evs, day, now) : evs.map(e => eventCard(e, day, now)).join('');
@@ -367,13 +405,15 @@
         : day >= today ? `<button class="day-meal empty" data-meal="${dateKey}">＋ Dinner</button>` : '';
       html += `<div class="day ${cls}">
         <div class="day-head" data-goday="${dateKey}"><span class="dow">${day.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dnum">${day.getDate()}</span></div>
-        <div class="day-events">${evs.length ? cards : '<div class="day-empty">—</div>'}</div>
+        <div class="day-events">${evs.length ? cards : covered ? '' : '<div class="day-empty">—</div>'}</div>
         ${mealBtn}
       </div>`;
     }
     // Keep each day's scroll position when redrawing.
     const scrolls = [...document.querySelectorAll('#cal .day-events')].map(el => el.scrollTop);
-    $('#cal').innerHTML = html + '</div>';
+    const layer = spans.lanes ? `<div class="span-layer" style="grid-template-columns:${cols}">${spans.bars.map(spanBarHTML).join('')}</div>` : '';
+    $('#cal').innerHTML = html + layer + '</div>';
+    if (spans.lanes) placeSpanLayer($('#cal .span-layer'), $('#cal .week'), [...document.querySelectorAll('#cal .day-head')], (h) => h.nextElementSibling);
     document.querySelectorAll('#cal .day-events').forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
   }
 
@@ -419,20 +459,42 @@
     for (let i = 0; i < 7; i++) html += `<div>${addDays(gridStart, i).toLocaleDateString(undefined, { weekday: 'short' })}</div>`;
     html += `</div><div class="month-grid" style="grid-template-rows: repeat(${weeks}, 1fr)">`;
     const maxShown = weeks > 5 ? 3 : 4;
+    const rows = Array.from({ length: weeks }, (_, w) => spanBars(all, addDays(gridStart, w * 7), weeks > 5 ? 2 : 3));
     for (let i = 0; i < weeks * 7; i++) {
-      const day = addDays(gridStart, i), next = addDays(day, 1);
-      const evs = all.filter(e => e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
+      const day = addDays(gridStart, i), next = addDays(day, 1), row = rows[Math.floor(i / 7)];
+      const evs = all.filter(e => !row.shown.has(e) && e.start < next && (e.end > day || (+e.start === +e.end && e.start >= day)));
       const cls = [day.getMonth() !== first.getMonth() ? 'other' : '', sameDay(day, today) ? 'today' : ''].join(' ');
-      html += `<div class="mcell ${cls}" data-day="${day.getTime()}"><div class="mnum">${day.getDate()}</div>`;
-      evs.slice(0, maxShown).forEach(e => {
+      // Only make room for the bars that cross this day.
+      const col = i % 7, lanesHere = row.bars.reduce((n, b) => (b.a <= col && b.b >= col ? Math.max(n, b.lane + 1) : n), 0);
+      html += `<div class="mcell ${cls}" data-day="${day.getTime()}" style="--span-room:calc(${lanesHere} * (var(--mbar-h) + 0.2rem))"><div class="mnum">${day.getDate()}</div>` +
+        (lanesHere ? '<div class="mspan-room"></div>' : '');
+      const room = Math.max(1, maxShown - lanesHere);
+      evs.slice(0, room).forEach(e => {
         html += e.allDay
           ? `<div class="mev allday" style="--c:${esc(e.color)}">${esc(e.title)}</div>`
           : `<div class="mev" style="--c:${esc(e.color)}"><span class="mdot"></span>${e.start >= day ? fmtTime(e.start) + ' ' : ''}${esc(e.title)}</div>`;
       });
-      if (evs.length > maxShown) html += `<div class="mmore">+${evs.length - maxShown} more</div>`;
+      if (evs.length > room) html += `<div class="mmore">+${evs.length - room} more</div>`;
       html += '</div>';
     }
+    html += rows.map((r, w) => r.lanes ? `<div class="span-layer month-layer" data-week="${w}">${r.bars.map(spanBarHTML).join('')}</div>` : '').join('');
     $('#cal').innerHTML = html + '</div></div>';
+    const grid = $('#cal .month-grid'), cells = [...grid.querySelectorAll('.mcell')];
+    grid.querySelectorAll('.month-layer').forEach(layer => {
+      const w = Number(layer.dataset.week);
+      placeSpanLayer(layer, grid, cells.slice(w * 7, w * 7 + 7).map(c => c.querySelector('.mnum')), () => null);
+    });
+    // Each day box shows only what fits; the rest is counted in "+N more".
+    for (const c of cells) {
+      if (c.scrollHeight <= c.clientHeight + 1) continue;
+      let more = c.querySelector('.mmore');
+      let hidden = more ? Number(more.textContent.replace(/\D/g, '')) : 0;
+      if (!more) { more = document.createElement('div'); more.className = 'mmore'; c.appendChild(more); }
+      const evs = [...c.querySelectorAll('.mev')];
+      do { const last = evs.pop(); if (!last) break; last.remove(); hidden++; more.textContent = `+${hidden} more`; }
+      while (c.scrollHeight > c.clientHeight + 1);
+      if (!hidden) more.remove();
+    }
   }
 
   /* ----- Day view: one day, hour by hour ----- */
@@ -441,8 +503,17 @@
     state.rendered = [];
     const day = startOfDay(state.anchor), next = addDays(day, 1);
     const now = new Date(), today = startOfDay(now), isToday = sameDay(day, now);
-    const evs = eventsBetween(day, next).filter(e => overlapsDay(e, day, next));
+    const evsAll = eventsBetween(day, next).filter(e => overlapsDay(e, day, next));
+    const multi = evsAll.filter(isMultiDay), evs = evsAll.filter(e => !isMultiDay(e));
     const allDay = evs.filter(e => e.allDay), timed = evs.filter(e => !e.allDay);
+    // Events over several days: one thin bar each across the top, saying which day of it this is.
+    const spanStrip = multi.length ? `<div class="dv-spans">${multi.map(e => {
+      const idx = state.rendered.push(e) - 1, s = startOfDay(e.start), l = lastDayOf(e);
+      const n = dayDiff(s, day) + 1, total = dayDiff(s, l) + 1;
+      const extra = e.allDay ? '' : sameDay(s, day) ? ` · starts ${fmtTime(e.start)}` : sameDay(l, day) ? ` · until ${fmtTime(e.end)}` : '';
+      return `<div class="span-bar${s < day ? ' cont-l' : ''}${l > day ? ' cont-r' : ''}" data-ev="${idx}" style="--c:${esc(e.color)}">` +
+        `${esc(e.title)}<span class="sb-sub">day ${n} of ${total}${extra}</span></div>`;
+    }).join('')}</div>` : '';
     $('#range-label').textContent = isToday ? 'Today' : sameDay(day, addDays(today, 1)) ? 'Tomorrow'
       : day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
     $('#today-btn').classList.toggle('hidden', isToday);
@@ -507,17 +578,18 @@
         <button class="day-meal ${meal ? '' : 'empty'}" data-meal="${key}">${meal ? `<span>🍽️</span>${esc(meal)}` : '＋ Dinner'}</button>
         <div class="dv-h">${sameDay(next, addDays(today, 1)) ? 'Tomorrow' : next.toLocaleDateString(undefined, { weekday: 'long' })}</div>
         <div class="dv-tomorrow">${tomorrow.length ? tomorrow.map(e => `<div class="dv-tm" style="--c:${esc(e.color)}"><span class="mdot"></span>
-          <span class="dv-tm-t">${e.allDay ? 'All day' : fmtTime(e.start)}</span> ${esc(e.title)}</div>`).join('') : '<div class="day-empty">Nothing yet</div>'}</div>
+          <span class="dv-tm-t">${e.allDay ? 'All day' : e.start < next ? 'Still on' : fmtTime(e.start)}</span> ${esc(e.title)}</div>`).join('') : '<div class="day-empty">Nothing yet</div>'}</div>
         <button class="pill-btn dv-add" data-action="add-event-day">＋ Add event</button>
       </div>`;
 
     const old = $('#cal .dv-scroll'), keepScroll = old && state.dayShown === key ? old.scrollTop : null;
     $('#cal').innerHTML = `<div class="dayview${isToday ? ' is-today' : ''}">
-        <div class="dv-scroll"><div class="dv-grid" style="height:calc(var(--h) * ${last - first})">${hours}${slots}${nowLine}</div></div>
+        <div class="dv-scroll">${spanStrip}<div class="dv-grid" style="height:calc(var(--h) * ${last - first})">${hours}${slots}${nowLine}</div></div>
         ${side}</div>`;
     // Make the hours fill the screen if there's room; otherwise scroll, starting near "now".
     const sc = $('#cal .dv-scroll'), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    sc.style.setProperty('--h', Math.max(3.4 * rem, sc.clientHeight / (last - first)) + 'px');
+    const stripH = sc.querySelector('.dv-spans') ? sc.querySelector('.dv-spans').offsetHeight : 0;
+    sc.style.setProperty('--h', Math.max(3.4 * rem, (sc.clientHeight - stripH) / (last - first)) + 'px');
     if (keepScroll != null) sc.scrollTop = keepScroll;
     else {
       const focus = isToday ? nowMin : items.length ? items[0].s : first * 60;
