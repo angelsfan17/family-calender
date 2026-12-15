@@ -151,7 +151,9 @@ Keep both links handy (a note on your computer is fine for now). You'll paste th
 - The newest notes also show on the wallpaper.
 - Once you've used the Pencil, the drawing screen ignores your palm resting on the glass.
 
-**On your phones:** open your site address with `notes.html` on the end, e.g. `https://yourname.github.io/family-calendar/notes.html`, and enter the same proxy address and access key. Add it to the Home Screen (Share → Add to Home Screen) for quick access. Notes you add there appear on the wall within about 30 seconds, and the other way round.
+**Connect a phone (easiest):** on the wall, tap **☰ → 📱 Connect a phone → Show connect code**. Open the phone's **Camera**, point it at the code, and tap the link. That phone is connected for notes, chores, photos, events and food, with nothing to type. Before tapping **Done**, you can tap **Share → Add to Home Screen** to get an icon. (The code holds your access key, so only show it to family. It hides itself after 2 minutes.)
+
+**Or by hand:** open your site address with `notes.html` on the end, e.g. `https://yourname.github.io/family-calendar/notes.html`, tap ⚙︎ and enter the same proxy address and access key. Notes you add there appear on the wall within about 30 seconds, and the other way round.
 
 #### One-time setup: the notes database (free)
 Notes sync through your Worker into a free Cloudflare **D1** database. Until it's set up, notes still work but stay on the iPad.

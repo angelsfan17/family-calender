@@ -263,6 +263,13 @@
     });
   }
 
+  // The link inside the connect code: a phone page, with the proxy address and key after "#" (never sent to any server).
+  function pairLink(base) {
+    const json = JSON.stringify({ p: settings.proxyUrl.trim().replace(/\/+$/, ''), k: settings.accessKey.trim() });
+    const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return `${base}notes.html#pair=${b64}`;
+  }
+
   /* ================= 3. Drawing ================= */
 
   function render() {
@@ -968,7 +975,7 @@
           tile('countdowns', '🎉', 'Countdowns', cds.length ? `${cds[0].days} days to go` : ''), tile('readout', '🔊', 'Read today aloud')])}
         ${group('Photos, screens & settings', [
           tile('photos', '📸', 'All photos', `${Photos.list().length} from phones`), tile('wallpaper', '🖼️', 'Wallpaper'),
-          tile('night', '🌙', 'Night screen'), tile('phones', '📱', 'Phone pages'),
+          tile('night', '🌙', 'Night screen'), tile('phones', '📱', 'Connect a phone'),
           tile('settings', '⚙︎', 'Settings'), tile('help', '❓', 'How to use')])}
         </div></div>`;
     },
@@ -1022,10 +1029,24 @@
     phones() {
       const base = location.href.replace(/[#?].*$/, '').replace(/index\.html$/, '').replace(/\/?$/, '/');
       const pages = [['📝', 'Notes', 'notes.html'], ['✅', 'Chores', 'chores.html'], ['📸', 'Photos', 'photos.html'], ['📅', 'Events', 'events.html'], ['🛒', 'Food', 'food.html']];
-      $('#modal-body').innerHTML = `<h3>📱 Phone pages</h3>
-        <p>Open one of these on your phone, then tap <b>Share → Add to Home Screen</b> to keep it handy. Each page has tabs to reach the others.</p>
-        <div class="mn-phones">${pages.map(([i, n, f]) => `<div><span>${i} ${n}</span><code>${esc(base + f)}</code></div>`).join('')}</div>
-        <p class="hint">The first time, a phone page asks for the same proxy address and access key you used on this iPad.</p>`;
+      const connect = settings.proxyUrl && settings.accessKey ? `
+          <p>Open the phone’s <b>Camera</b>, point it at the code, and tap the link that pops up. That phone then syncs notes, chores, photos, events and food. No typing.</p>
+          <div class="mn-pair"><button class="pill-btn primary" data-pair-show>Show connect code</button></div>
+          <p class="hint">The code includes your access key, so only show it to family. It hides itself after 2 minutes.</p>`
+        : '<p class="hint">Connect this iPad to your proxy first (☰ → ⚙︎ Settings → Calendars). Then the connect code appears here.</p>';
+      $('#modal-body').innerHTML = `<h3>📱 Connect a phone</h3>${connect}
+        <h3 class="mn-pair-h">Phone page addresses</h3>
+        <p>You can also open one of these on a phone. Tap <b>Share → Add to Home Screen</b> to keep it handy. Each page has tabs to reach the others.</p>
+        <div class="mn-phones">${pages.map(([i, n, f]) => `<div><span>${i} ${n}</span><code>${esc(base + f)}</code></div>`).join('')}</div>`;
+      const btn = $('#modal-body [data-pair-show]');
+      if (btn) btn.onclick = () => {
+        const box = btn.parentElement;
+        try {
+          box.innerHTML = QR.svg(pairLink(base), { size: 300 });
+        } catch (e) { box.textContent = 'Couldn’t make the code: ' + e.message; return; }
+        clearTimeout(state.pairTimer);
+        state.pairTimer = setTimeout(() => { if (box.isConnected) box.innerHTML = '<button class="pill-btn primary" data-pair-again>Show connect code again</button>'; const again = box.querySelector('[data-pair-again]'); if (again) again.onclick = () => this.phones(); }, 120000);
+      };
       $('#modal').classList.remove('hidden');
     },
     help() {
@@ -2110,7 +2131,7 @@
   const RELOAD_GUARD_KEY = 'wallcal.lastAutoReload';
   const RESUME_KEY = 'wallcal.resumeMode';
   const Updater = {
-    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'js/events.js', 'js/food.js', 'photos/photos.json'],
+    files: () => [location.href.split('#')[0], 'css/style.css', 'js/app.js', 'js/ical.js', 'js/demo.js', 'js/sync.js', 'js/notes.js', 'js/chores.js', 'js/photos.js', 'js/events.js', 'js/food.js', 'js/qr.js', 'photos/photos.json'],
     base: null,
     pending: false,
     lastCheck: null,

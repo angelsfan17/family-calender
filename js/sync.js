@@ -8,6 +8,33 @@
 (function (root) {
   'use strict';
 
+  // A phone scanned the connect code on the wall (☰ → 📱 Phones): save the proxy address and access key,
+  // so this phone syncs without typing anything. The code's part after "#" never leaves the phone.
+  (function connectFromCode() {
+    const m = location.hash.match(/^#pair=([A-Za-z0-9_-]+)$/);
+    if (!m) return;
+    let info;
+    try {
+      const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+      info = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))));
+    } catch (e) { return; }
+    if (!info || !/^https?:\/\/[^\s]+$/.test(info.p || '') || !info.k) return;
+    const KEY = 'wallcal.settings.v1';
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { /* start fresh */ }
+    s.proxyUrl = info.p; s.accessKey = info.k;
+    localStorage.setItem(KEY, JSON.stringify(s));
+    const done = () => { history.replaceState(null, '', location.pathname + location.search); note.remove(); };
+    const note = document.createElement('div');
+    note.className = 'pair-note';
+    note.innerHTML = '<b>✅ This phone is connected to the wall calendar.</b>' +
+      '<span>Want it on your Home Screen? Tap <b>Share</b> (the square with the arrow) → <b>Add to Home Screen</b> now, before tapping Done.</span>' +
+      '<button type="button">Done</button>';
+    note.querySelector('button').onclick = done;
+    const show = () => document.body.appendChild(note);
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+  })();
+
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
   function makeSyncStore({ key, path, label }) {
